@@ -9,39 +9,37 @@ networks:
 
 # VOlume in which data will be mounted
 volumes:
- minio_data
- postgres_data
- kafka_data
+  minio_data:
+  postgres_data:
+  kafka_data:
 
 # Services configurations
-services  :
+services:
 
 # Local Storage S3 configuration
   minio:
     image: minio/minio:RELEASE.2024-05-10T01-41-38Z
-    container_name: 
-      minio-s3
+    container_name: minio-s3
     networks:
       - lakehouse-net
     ports:
       - "9000:9000"
       - "9001:9001"
     environment:
-      - MINIO_ROOT_USER = ${AWS_ACCESS_KEY_ID}
-      - MINIO_ROOT_PASSWORD = ${AWS_SECRET_ACCESS_KEY}
-    command: server / data --console-address ":9001"
+      MINIO_ROOT_USER: ${AWS_ACCESS_KEY_ID}
+      MINIO_ROOT_PASSWORD: ${AWS_SECRET_ACCESS_KEY}
+    command: server /data --console-address ":9001"
     volumes:
-      -minio_data : /data
+      - minio_data:/data
   
-  minio-init : 
-    image : minio/mc:RELEASE.2024-05-09T17-04-24Z
-    container_name : 
-      minio-init
-    networks :
+  minio-init: 
+    image: minio/mc:RELEASE.2024-05-09T17-04-24Z
+    container_name: minio-init
+    networks:
       - lakehouse-net    
-    depends_on :
+    depends_on:
       - minio
-    entrypoint : >
+    entrypoint: >
       /bin/sh -c "
       sleep 2;
       /usr/bin/mc alias set localminio http://minio:9000 ${AWS_ACCESS_KEY_ID} ${AWS_SECRET_ACCESS_KEY};
@@ -53,16 +51,15 @@ services  :
     
 # Local Kafka Message Broker systems
   kafka:
-    image : confluentinc/cp-kafka:7.6.0
-    container_name : 
-      kafka-broker
-    networks :
+    image: confluentinc/cp-kafka:7.6.0
+    container_name: kafka-broker
+    networks:
       - lakehouse-net
-    ports : 
+    ports: 
       - "9092:9092"
       - "29092:29092"
     environment:  
-      KAFKA_BROKER_ID : 1
+      KAFKA_BROKER_ID: 1
       KAFKA_PROCESS_ROLES: 'broker,controller'
       KAFKA_CONTROLLER_QUORUM_VOTERS: '1@kafka:29093'
       KAFKA_LISTENERS: 'PLAINTEXT://0.0.0.0:29092,CONTROLLER://0.0.0.0:29093,PLAINTEXT_HOST://0.0.0.0:9092'
@@ -75,14 +72,13 @@ services  :
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_LOG_DIRS: '/var/lib/kafka/data'
-      CLUSTER_ID: '4L622n22Q6qyoabbN4Pt0w'   
-    volumes       :
-      - kafka_data : /var/lib/kafka/data   
+      CLUSTER_ID: '4L622n22Q6qyoabbN4Pt0w' 
+    volumes:
+      - "kafka_data:/var/lib/kafka/data"
   
-  kafka-init :
-    image : confluentinc/cp-kafka:7.6.0
-    container_name :
-      kafka-init
+  kafka-init:
+    image: confluentinc/cp-kafka:7.6.0
+    container_name: kafka-init
     networks:
       - lakehouse-net
     depends_on:

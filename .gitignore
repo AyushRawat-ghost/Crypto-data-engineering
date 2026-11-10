@@ -1,0 +1,89 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+infra/local/.env
+!infra/local/.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+ENV/
+*.egg-info/
+.installed.cfg
+*.egg
+build/
+dist/
+wheels/
+*.manifest
+*.spec
+
+# Jupyter Notebooks
+.ipynb_checkpoints
+*/.ipynb_checkpoints/*
+
+# Testing & Coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+
+# Data Lakehouse, Databases & Big Data
+data/
+*.parquet
+*.orc
+*.avro
+*.csv
+*.tsv
+*.jsonl
+*.duckdb
+*.duckdb.wal
+*.db
+*.sqlite3
+spark-warehouse/
+metastore_db/
+derby.log
+checkpoint/
+checkpoints/
+
+# Apache Airflow
+airflow.db
+airflow.cfg
+airflow-webserver.pid
+logs/
+
+# Frontend & Web App (Node.js)
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+.next/
+out/
+
+# AI / ML Models & Weights
+ai_engine/models/*.pkl
+ai_engine/models/*.joblib
+ai_engine/models/*.pt
+ai_engine/models/*.pth
+ai_engine/models/*.bin
+ai_engine/models/*.onnx
+ai_engine/models/*.h5
+
+# OS & IDE Files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
