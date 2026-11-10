@@ -1,0 +1,22 @@
+FROM python:3.11-slim
+
+# Install Node.js for the frontend build alongside Python
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+    && apt-get install -y nodejs \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /workspace
+
+# Install backend dependencies
+RUN pip install --no-cache-dir \
+    fastapi \
+    uvicorn[standard] \
+    websockets \
+    confluent-kafka \
+    boto3
+
+WORKDIR /workspace/web_app
+
+EXPOSE 8000 3000
