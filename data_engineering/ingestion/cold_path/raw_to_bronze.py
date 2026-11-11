@@ -1,5 +1,9 @@
+import os
 import sys
+import argparse
+from datetime import datetime
 from pathlib import Path
+from typing import List
 
 # Ensure data_engineering root is in sys.path
 _DE_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -30,10 +34,28 @@ BINANCE_CSV_SCHEMA = StructType([
     StructField("is_best_match", BooleanType(), True)
 ])
 
+def generate_month_range(start_ym: str, end_ym: str) -> List[str]:
+    start = datetime.strptime(start_ym, "%Y-%m")
+    end = datetime.strptime(end_ym, "%Y-%m")
+    if start > end:
+        raise ValueError(f"start_month ({start_ym}) cannot be after end_month ({end_ym})")
+    months = []
+    curr = start
+    while curr <= end:
+        months.append(curr.strftime("%Y-%m"))
+        year = curr.year + (curr.month // 12)
+        month = (curr.month % 12) + 1
+        curr = curr.replace(year=year, month=month)
+    return months
+
 def run_cold_to_bronze(symbol: str, year_month: str):
     sym = symbol.upper()
     csv_file_path = f"{settings.raw_data_dir}/{sym}/{sym}-trades-{year_month}.csv"
     bronze_s3_path = f"s3a://{settings.s3_bucket}/bronze/crypto_trades"
+
+    if not Path(csv_file_path).exists():
+        print(f"[ERROR] CSV file not found: {csv_file_path}. Run binance_downloader first.")
+        return
 
     spark = get_spark_session(f"ColdPath-Bronze-{sym}-{year_month}")
 
@@ -72,5 +94,24 @@ def run_cold_to_bronze(symbol: str, year_month: str):
     print(f"[SUCCESS] Cold path ingestion completed for {sym} {year_month}.")
     spark.stop()
 
+def run_cold_to_bronze_range(symbol: str, start_month: str, end_month: str):
+    months = generate_month_range(start_month, end_month)
+    print(f"[INFO] Ingesting range {start_month} to {end_month} for {symbol} ({len(months)} months)")
+    for ym in months:
+        run_cold_to_bronze(symbol, ym)
+
 if __name__ == "__main__":
-    run_cold_to_bronze(symbol="BTCUSDT", year_month="2026-07")
+    parser = argparse.ArgumentParser(description="Ingest Binance trade CSV into Delta Lake Bronze.")
+    parser.add_argument("--symbol", type=str, default="BTCUSDT", help="Symbol (e.g. BTCUSDT)")
+    parser.add_argument("--month", type=str, help="Single month (YYYY-MM)")
+    parser.add_argument("--start", type=str, help="Start month (YYYY-MM)")
+    parser.add_argument("--end", type=str, help="End month (YYYY-MM)")
+
+    args = parser.parse_args()
+
+    if args.start and args.end:
+        run_cold_to_bronze_range(args.symbol, args.start, args.end)
+    elif args.month:
+        run_cold_to_bronze(args.symbol, args.month)
+    else:
+        run_cold_to_bronze(args.symbol, "2024-01")

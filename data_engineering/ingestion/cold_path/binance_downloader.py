@@ -1,8 +1,11 @@
 import os
 import sys
+import argparse
 import requests
 import zipfile
+from datetime import datetime
 from pathlib import Path
+from typing import List
 
 # Ensure data_engineering root is in sys.path
 _DE_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -13,7 +16,23 @@ from config.base_settings import settings
 
 BASE_SPOT_URL = "https://data.binance.vision/data/spot"
 
-def download_monthly_trades(symbol:str,year_month : str)->Path :
+def generate_month_range(start_ym: str, end_ym: str) -> List[str]:
+    """Generates a list of YYYY-MM strings between start_ym and end_ym inclusive."""
+    start = datetime.strptime(start_ym, "%Y-%m")
+    end = datetime.strptime(end_ym, "%Y-%m")
+    if start > end:
+        raise ValueError(f"start_month ({start_ym}) cannot be after end_month ({end_ym})")
+    
+    months = []
+    curr = start
+    while curr <= end:
+        months.append(curr.strftime("%Y-%m"))
+        year = curr.year + (curr.month // 12)
+        month = (curr.month % 12) + 1
+        curr = curr.replace(year=year, month=month)
+    return months
+
+def download_monthly_trades(symbol: str, year_month: str) -> Path:
     sym = symbol.upper()
     filename = f"{sym}-trades-{year_month}.zip"
     url = f"{BASE_SPOT_URL}/monthly/trades/{sym}/{filename}" 
@@ -29,6 +48,19 @@ def download_monthly_trades(symbol:str,year_month : str)->Path :
 
     _fetch_and_unzip(url, zip_file, dest_dir)
     return csv_file
+
+def download_monthly_trades_range(symbol: str, start_month: str, end_month: str) -> List[Path]:
+    """Downloads monthly trade archives across a date range [start_month, end_month]."""
+    months = generate_month_range(start_month, end_month)
+    downloaded_files = []
+    print(f"[INFO] Queueing download for {symbol.upper()} across {len(months)} months: {months}")
+    for ym in months:
+        try:
+            csv_path = download_monthly_trades(symbol, ym)
+            downloaded_files.append(csv_path)
+        except FileNotFoundError as err:
+            print(f"[WARN] Skipping {ym}: {err}")
+    return downloaded_files
 
 def download_daily_trades(symbol: str, date_str: str) -> Path:
     """
@@ -72,4 +104,21 @@ def _fetch_and_unzip(url: str, zip_path: Path, extract_dir: Path):
         os.remove(zip_path)
 
 if __name__ == "__main__":
-    download_monthly_trades(symbol="BTCUSDT", year_month="2026-09")
+    parser = argparse.ArgumentParser(description="Download Binance historical trade data.")
+    parser.add_argument("--symbol", type=str, default="BTCUSDT", help="Trading pair symbol (e.g. BTCUSDT, ETHUSDT)")
+    parser.add_argument("--month", type=str, help="Single month to download (YYYY-MM, e.g. 2024-01)")
+    parser.add_argument("--start", type=str, help="Start month for range (YYYY-MM, e.g. 2024-01)")
+    parser.add_argument("--end", type=str, help="End month for range (YYYY-MM, e.g. 2024-03)")
+    parser.add_argument("--date", type=str, help="Single daily file to download (YYYY-MM-DD)")
+
+    args = parser.parse_args()
+
+    if args.date:
+        download_daily_trades(args.symbol, args.date)
+    elif args.start and args.end:
+        download_monthly_trades_range(args.symbol, args.start, args.end)
+    elif args.month:
+        download_monthly_trades(args.symbol, args.month)
+    else:
+        # Default fallback example
+        download_monthly_trades(symbol=args.symbol, year_month="2024-01")
