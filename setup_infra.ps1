@@ -50,7 +50,18 @@ Write-Host "Building and starting containers via Docker Compose..." -ForegroundC
 Set-Location "infra\local"
 
 docker compose --env-file .env build
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "Error: docker compose build failed with exit code $LASTEXITCODE." -ForegroundColor Red
+    Set-Location "..\..\"
+    Exit 1
+}
+
 docker compose --env-file .env up -d
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "Error: docker compose up failed with exit code $LASTEXITCODE." -ForegroundColor Red
+    Set-Location "..\..\"
+    Exit 1
+}
 
 Set-Location "..\..\"
 
