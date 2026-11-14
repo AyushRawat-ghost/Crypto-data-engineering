@@ -58,12 +58,14 @@ def run_cold_to_bronze(symbol: str, year_month: str):
         return
 
     spark = get_spark_session(f"ColdPath-Bronze-{sym}-{year_month}")
+    spark.conf.set("spark.sql.caseSensitive", "true")
 
     print(f"[SPARK] Loading raw historical CSV: {csv_file_path}")
     raw_df = spark.read.option("header", "false").schema(BINANCE_CSV_SCHEMA).csv(csv_file_path)
 
     # Standardize the payload to match the WebSocket JSON contract:
-    # 's' -> symbol, 't' -> trade_id, 'p' -> price, 'q' -> qty, 'T' -> time, 'm' -> is_buyer_maker
+    # Note: Binance Spot historical trade CSV timestamp is in MILLISECONDS (13 digits).
+    # Spark from_unixtime expects seconds (col("time") / 1000).
     bronze_df = raw_df.select(
         lit(sym).alias("key"),
         to_json(
@@ -72,9 +74,9 @@ def run_cold_to_bronze(symbol: str, year_month: str):
                 col("id").alias("t"),
                 col("price").alias("p"),
                 col("qty").alias("q"),
-                col("time").alias("T"),
+                col("time").cast("long").alias("T"),
                 col("is_buyer_maker").alias("m"),
-                col("time").alias("_ingest_time_ms")
+                col("time").cast("long").alias("_ingest_time_ms")
             )
         ).alias("raw_payload"),
         lit("binance_vision_cold").alias("source"),
@@ -82,14 +84,17 @@ def run_cold_to_bronze(symbol: str, year_month: str):
         from_unixtime(col("time") / 1000, "yyyy-MM-dd").alias("trade_date")
     )
 
+
     print(f"[DELTA] Appending partition to Bronze at: {bronze_s3_path}")
     (
-        bronze_df.write
+        bronze_df.repartition("trade_date")
+        .write
         .format("delta")
         .mode("append")
         .partitionBy("trade_date")
         .save(bronze_s3_path)
     )
+
 
     print(f"[SUCCESS] Cold path ingestion completed for {sym} {year_month}.")
     spark.stop()

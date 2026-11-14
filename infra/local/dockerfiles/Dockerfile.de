@@ -20,9 +20,13 @@ RUN pip install --no-cache-dir \
     pyspark==3.5.1 \
     delta-spark==3.2.0 \
     kafka-python-ng \
+    confluent-kafka \
+    websockets \
+    requests \
     duckdb \
     dbt-duckdb \
     boto3
+
 
 # Default shell
 CMD ["/bin/bash"]
