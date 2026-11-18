@@ -141,7 +141,7 @@ def evaluate_and_split_partition(raw_df: DataFrame) -> tuple[DataFrame, DataFram
     return clean_silver_df, quarantine_df
 
 
-def upsert_to_silver(spark: SparkSession, silver_df: DataFrame, silver_path: str, partition_date: str):
+def upsert_to_silver(spark: SparkSession, silver_df: DataFrame, silver_path: str, partition_date: str | None = None):
     """Upserts clean Silver records into the target Delta Lake table."""
     if not DeltaTable.isDeltaTable(spark, silver_path):
         logger.info(f"Silver table not found. Creating new Delta table at {silver_path}")
@@ -154,15 +154,16 @@ def upsert_to_silver(spark: SparkSession, silver_df: DataFrame, silver_path: str
         return
 
     silver_table = DeltaTable.forPath(spark, silver_path)
+    merge_condition = """
+        target.trade_date = source.trade_date
+        AND target.symbol = source.symbol
+        AND target.trade_id = source.trade_id
+    """
     (
         silver_table.alias("target")
         .merge(
             silver_df.alias("source"),
-            f"""
-            target.trade_date = '{partition_date}'
-            AND target.symbol = source.symbol
-            AND target.trade_id = source.trade_id
-            """
+            merge_condition
         )
         .whenNotMatchedInsertAll()
         .execute()
@@ -224,35 +225,23 @@ def run_bronze_to_silver(target_date: str | None = None):
     try:
         bronze_df = spark.read.format("delta").load(bronze_path)
         if target_date:
-            dates_to_process = [target_date]
+            logger.info(f"Targeting single partition trade_date={target_date}...")
+            target_bronze_df = bronze_df.filter(col("trade_date") == target_date)
         else:
-            logger.info("Scanning Bronze partitions...")
-            dates_to_process = sorted([
-                str(row["trade_date"])
-                for row in bronze_df.select("trade_date").distinct().collect()
-                if row["trade_date"] is not None
-            ])
+            logger.info("Processing Bronze dataset in distributed parallel batch...")
+            target_bronze_df = bronze_df
 
-        logger.info(f"Found {len(dates_to_process)} partition(s) to process.")
+        clean_silver_df, quarantine_df = evaluate_and_split_partition(target_bronze_df)
 
-        for idx, p_date in enumerate(dates_to_process, start=1):
-            logger.info(f"[{idx}/{len(dates_to_process)}] Processing trade_date={p_date}...")
-            day_bronze_df = bronze_df.filter(col("trade_date") == p_date)
+        silver_count = clean_silver_df.count()
+        quarantine_count = quarantine_df.count()
+        total_silver_ingested += silver_count
+        total_quarantine_ingested += quarantine_count
 
-            clean_silver_df, quarantine_df = evaluate_and_split_partition(day_bronze_df)
+        logger.info(f"Evaluated records -> Clean Silver: {silver_count:,}, Quarantine: {quarantine_count:,}")
 
-            silver_count = clean_silver_df.count()
-            quarantine_count = quarantine_df.count()
-            total_silver_ingested += silver_count
-            total_quarantine_ingested += quarantine_count
-
-            upsert_to_silver(spark, clean_silver_df, silver_path, p_date)
-            upsert_to_quarantine(spark, quarantine_df, quarantine_path)
-
-            logger.info(
-                f"[{idx}/{len(dates_to_process)}] Finished trade_date={p_date}: "
-                f"{silver_count:,} silver records, {quarantine_count:,} quarantined"
-            )
+        upsert_to_silver(spark, clean_silver_df, silver_path, target_date)
+        upsert_to_quarantine(spark, quarantine_df, quarantine_path)
 
         if HAS_DB_LOGGER:
             finish_pipeline_run(
