@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 import websockets
 from config.base_settings import settings
 from ingestion.hot_path.kafka_producer import LakehouseKafkaProducer
+from monitoring.db_logger import log_pipeline_error
 
 logger = logging.getLogger("hot_path.binance_ws")
 
@@ -52,6 +53,16 @@ class BinanceLiveStream:
                     break
                 attempt += 1
                 logger.warning(f"Stream dropped ({e}). Reconnect attempt {attempt} in {backoff:.1f}s...")
+                try:
+                    log_pipeline_error(
+                        component="binance_ws",
+                        error_type="WEBSOCKET_DROP",
+                        error_message=str(e),
+                        severity="WARN" if attempt < 5 else "ERROR",
+                        context_data={"attempt": attempt, "backoff_seconds": backoff, "symbol_count": len(settings.symbols)}
+                    )
+                except Exception:
+                    pass
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * settings.reconnect_backoff_factor, 30.0)
 

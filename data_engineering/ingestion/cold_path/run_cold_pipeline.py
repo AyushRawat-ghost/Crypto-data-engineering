@@ -15,6 +15,12 @@ if str(_DE_ROOT) not in sys.path:
 from config.base_settings import settings
 from ingestion.cold_path.binance_downloader import download_monthly_trades, generate_month_range
 from ingestion.cold_path.raw_to_bronze import run_cold_to_bronze
+from monitoring.db_logger import (
+    start_pipeline_run,
+    finish_pipeline_run,
+    log_pipeline_error,
+    upsert_partition_metrics
+)
 
 DEFAULT_SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"]
 
@@ -63,13 +69,25 @@ def run_cold_pipeline(
                 continue
 
             print(f"\n--- [{completed}/{total_tasks}] {sym} {ym} ---")
+            run_id = start_pipeline_run("COLD_BATCH", sym, ym)
             
             # Pre-flight disk space check (symbol-aware)
             min_required_gb = 14.0 if sym == "BTCUSDT" else (7.0 if sym == "ETHUSDT" else 4.5)
             free_gb = shutil.disk_usage(settings.raw_data_dir).free / (1024**3)
             print(f"[DISK] Available storage: {free_gb:.2f} GB (Required: {min_required_gb} GB)")
             if free_gb < min_required_gb:
-                print(f"[ERROR] Insufficient disk space ({free_gb:.2f} GB < 15.0 GB). Pausing cold ingestion.")
+                err_msg = f"Insufficient disk space ({free_gb:.2f} GB < {min_required_gb} GB). Pausing cold ingestion."
+                print(f"[ERROR] {err_msg}")
+                log_pipeline_error(
+                    component="run_cold_pipeline",
+                    error_type="DISK_THRESHOLD_EXCEEDED",
+                    error_message=err_msg,
+                    symbol=sym,
+                    run_id=run_id,
+                    severity="ERROR",
+                    context_data={"free_gb": free_gb, "required_gb": min_required_gb}
+                )
+                finish_pipeline_run(run_id, "FAILED", error_summary=err_msg)
                 failed += 1
                 break
 
@@ -77,7 +95,8 @@ def run_cold_pipeline(
             try:
                 # 1. Download & Unzip
                 csv_path = download_monthly_trades(sym, ym)
-                print(f"[DOWNLOADED] CSV ready at {csv_path} ({csv_path.stat().st_size / (1024*1024):.1f} MB)")
+                file_size = csv_path.stat().st_size
+                print(f"[DOWNLOADED] CSV ready at {csv_path} ({file_size / (1024*1024):.1f} MB)")
 
                 # 2. Ingest to Delta Bronze
                 print(f"[INGEST] Transforming & writing to Delta Lake Bronze...")
@@ -92,11 +111,31 @@ def run_cold_pipeline(
                 except Exception as ce:
                     print(f"[WARN] Failed to write checkpoint: {ce}")
 
+                finish_pipeline_run(run_id, "SUCCESS", bytes_processed=file_size)
+
             except FileNotFoundError as e:
                 print(f"[WARN] Binance Vision archive not found for {sym} {ym}: {e}")
+                log_pipeline_error(
+                    component="binance_downloader",
+                    error_type="ARCHIVE_NOT_FOUND",
+                    error_message=str(e),
+                    symbol=sym,
+                    run_id=run_id,
+                    severity="WARN"
+                )
+                finish_pipeline_run(run_id, "FAILED", error_summary=str(e))
                 failed += 1
             except Exception as e:
                 print(f"[ERROR] Failed processing {sym} {ym}: {e}")
+                log_pipeline_error(
+                    component="run_cold_pipeline",
+                    error_type=type(e).__name__,
+                    error_message=str(e),
+                    symbol=sym,
+                    run_id=run_id,
+                    severity="ERROR"
+                )
+                finish_pipeline_run(run_id, "FAILED", error_summary=str(e))
                 failed += 1
             finally:
                 # 3. Clean up raw CSV and any stale zips to protect disk space

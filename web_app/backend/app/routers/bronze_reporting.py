@@ -1,0 +1,222 @@
+import os
+from typing import Optional, List, Dict, Any
+from datetime import datetime
+from fastapi import APIRouter, HTTPException, Query, Path
+from pydantic import BaseModel
+import psycopg2
+from psycopg2.extras import RealDictCursor
+
+router = APIRouter(prefix="/api/bronze", tags=["Bronze Observability & Reporting"])
+
+DB_HOST = os.getenv("POSTGRES_HOST", "postgres-airflow")
+DB_PORT = int(os.getenv("POSTGRES_PORT", "5432"))
+DB_NAME = os.getenv("POSTGRES_DB", "airflow")
+DB_USER = os.getenv("POSTGRES_USER", "airflow")
+DB_PASS = os.getenv("POSTGRES_PASSWORD", "airflow")
+
+def get_db():
+    return psycopg2.connect(
+        host=DB_HOST,
+        port=DB_PORT,
+        dbname=DB_NAME,
+        user=DB_USER,
+        password=DB_PASS,
+        cursor_factory=RealDictCursor
+    )
+
+class RunResponse(BaseModel):
+    run_id: str
+    pipeline_type: str
+    symbol: str
+    target_partition: Optional[str]
+    status: str
+    records_ingested: int
+    bytes_processed: int
+    started_at: datetime
+    finished_at: Optional[datetime]
+    duration_seconds: Optional[int]
+    error_summary: Optional[str]
+
+class ErrorLogResponse(BaseModel):
+    error_id: int
+    run_id: Optional[str]
+    timestamp: datetime
+    component: str
+    symbol: Optional[str]
+    severity: str
+    error_type: str
+    error_message: str
+    stack_trace: Optional[str]
+    context_data: Optional[Dict[str, Any]]
+    is_resolved: bool
+    resolved_at: Optional[datetime]
+
+class PartitionMetricResponse(BaseModel):
+    trade_date: str
+    symbol: str
+    source: str
+    row_count: int
+    file_count: int
+    storage_size_bytes: int
+    last_sync_at: datetime
+
+@router.get("/summary")
+def get_bronze_summary():
+    """Returns high-level KPI and health metrics for the Bronze Layer."""
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT 
+                        COUNT(*) AS total_runs,
+                        COALESCE(SUM(records_ingested), 0) AS total_records_ingested,
+                        COUNT(*) FILTER (WHERE status = 'SUCCESS') AS successful_runs,
+                        COUNT(*) FILTER (WHERE status = 'FAILED') AS failed_runs,
+                        COUNT(*) FILTER (WHERE status = 'RUNNING') AS running_runs
+                    FROM observability.bronze_pipeline_runs;
+                """)
+                run_stats = cur.fetchone()
+
+                cur.execute("""
+                    SELECT 
+                        COUNT(*) AS total_errors,
+                        COUNT(*) FILTER (WHERE is_resolved = FALSE) AS unresolved_errors,
+                        COUNT(*) FILTER (WHERE severity = 'FATAL') AS fatal_errors
+                    FROM observability.bronze_error_logs;
+                """)
+                error_stats = cur.fetchone()
+
+                cur.execute("""
+                    SELECT 
+                        COUNT(DISTINCT trade_date) AS total_partitions,
+                        COALESCE(SUM(row_count), 0) AS total_partition_rows
+                    FROM observability.bronze_partition_metrics;
+                """)
+                part_stats = cur.fetchone()
+
+                cur.execute("""
+                    SELECT symbol, MAX(finished_at) AS last_sync
+                    FROM observability.bronze_pipeline_runs
+                    WHERE status = 'SUCCESS'
+                    GROUP BY symbol;
+                """)
+                symbol_sync = cur.fetchall()
+
+        return {
+            "status": "healthy" if error_stats["unresolved_errors"] == 0 else "attention_needed",
+            "runs": run_stats,
+            "errors": error_stats,
+            "partitions": part_stats,
+            "symbol_sync": symbol_sync
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+
+@router.get("/runs", response_model=List[RunResponse])
+def get_bronze_runs(
+    status: Optional[str] = Query(None, description="Filter by status (RUNNING, SUCCESS, FAILED)"),
+    symbol: Optional[str] = Query(None, description="Filter by crypto symbol"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0)
+):
+    """Retrieves execution run history of cold batch and hot streaming pipelines."""
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                query = "SELECT * FROM observability.bronze_pipeline_runs WHERE 1=1"
+                params = []
+                if status:
+                    query += " AND status = %s"
+                    params.append(status.upper())
+                if symbol:
+                    query += " AND symbol = %s"
+                    params.append(symbol.upper())
+                query += " ORDER BY started_at DESC LIMIT %s OFFSET %s"
+                params.extend([limit, offset])
+
+                cur.execute(query, tuple(params))
+                return cur.fetchall()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/errors", response_model=List[ErrorLogResponse])
+def get_bronze_errors(
+    severity: Optional[str] = Query(None, description="Filter by severity (WARN, ERROR, FATAL)"),
+    is_resolved: Optional[bool] = Query(None, description="Filter by resolved status"),
+    symbol: Optional[str] = Query(None, description="Filter by symbol"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0)
+):
+    """Retrieves structured error logs and stack traces."""
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                query = "SELECT * FROM observability.bronze_error_logs WHERE 1=1"
+                params = []
+                if severity:
+                    query += " AND severity = %s"
+                    params.append(severity.upper())
+                if is_resolved is not None:
+                    query += " AND is_resolved = %s"
+                    params.append(is_resolved)
+                if symbol:
+                    query += " AND symbol = %s"
+                    params.append(symbol.upper())
+                query += " ORDER BY timestamp DESC LIMIT %s OFFSET %s"
+                params.extend([limit, offset])
+
+                cur.execute(query, tuple(params))
+                return cur.fetchall()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.patch("/errors/{error_id}/resolve")
+def resolve_bronze_error(
+    error_id: int = Path(..., ge=1),
+    resolved_by: str = Query("operator", description="Username or system resolving the error")
+):
+    """Marks an incident/error log as resolved."""
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE observability.bronze_error_logs
+                    SET is_resolved = TRUE,
+                        resolved_at = NOW(),
+                        resolved_by = %s
+                    WHERE error_id = %s
+                    RETURNING error_id, is_resolved, resolved_at;
+                    """,
+                    (resolved_by, error_id)
+                )
+                res = cur.fetchone()
+                if not res:
+                    raise HTTPException(status_code=404, detail="Error log not found")
+                return {"status": "success", "message": f"Error {error_id} marked as resolved", "data": res}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/partitions", response_model=List[PartitionMetricResponse])
+def get_bronze_partitions(
+    symbol: Optional[str] = Query(None),
+    limit: int = Query(100, ge=1, le=500)
+):
+    """Returns partition-level metrics (daily row counts, file counts, sizes)."""
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                query = "SELECT trade_date::text, symbol, source, row_count, file_count, storage_size_bytes, last_sync_at FROM observability.bronze_partition_metrics WHERE 1=1"
+                params = []
+                if symbol:
+                    query += " AND symbol = %s"
+                    params.append(symbol.upper())
+                query += " ORDER BY trade_date DESC LIMIT %s"
+                params.append(limit)
+
+                cur.execute(query, tuple(params))
+                return cur.fetchall()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

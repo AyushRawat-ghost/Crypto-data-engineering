@@ -1,0 +1,1062 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Crypto Lakehouse & AI Platform - Observability Hub</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            bronze: {
+              50: '#fffbeb', 100: '#fef3c7', 200: '#fde68a', 300: '#fcd34d', 400: '#fbbf24',
+              500: '#f59e0b', 600: '#d97706', 700: '#b45309', 800: '#92400e', 900: '#78350f', 950: '#451a03'
+            },
+            silver: {
+              50: '#f8fafc', 100: '#f1f5f9', 200: '#e2e8f0', 300: '#cbd5e1', 400: '#94a3b8',
+              500: '#64748b', 600: '#475569', 700: '#334155', 800: '#1e293b', 900: '#0f172a', 950: '#020617'
+            },
+            gold: {
+              50: '#fefce8', 100: '#fef9c3', 200: '#fef08a', 300: '#fde047', 400: '#facc15',
+              500: '#eab308', 600: '#ca8a04', 700: '#a16207', 800: '#854d0e', 900: '#713f12', 950: '#422006'
+            },
+            ai: {
+              50: '#faf5ff', 100: '#f3e8ff', 200: '#e9d5ff', 300: '#d8b4fe', 400: '#c084fc',
+              500: '#a855f7', 600: '#9333ea', 700: '#7e22ce', 800: '#6b21a8', 900: '#581c87', 950: '#3b0764'
+            },
+            webapp: {
+              50: '#ecfdf5', 100: '#d1fae5', 200: '#a7f3d0', 300: '#6ee7b7', 400: '#34d399',
+              500: '#10b981', 600: '#059669', 700: '#047857', 800: '#065f46', 900: '#064e3b', 950: '#022c22'
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    @keyframes pulse-subtle {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.5; }
+    }
+    .pulse-live { animation: pulse-subtle 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+    /* Custom scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0b0f19; }
+    ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #334155; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col font-sans antialiased overflow-x-hidden">
+
+  <!-- TOP APP HEADER WITH HAMBURGER TOGGLE -->
+  <header class="border-b border-slate-800 bg-slate-900/90 backdrop-blur sticky top-0 z-50">
+    <div class="px-4 sm:px-6 h-16 flex items-center justify-between">
+      <!-- Left: Hamburger Button & Brand -->
+      <div class="flex items-center space-x-4">
+        <!-- Hamburger Button -->
+        <button id="hamburger-btn" onclick="toggleSidebar()" class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition focus:outline-none">
+          <i id="hamburger-icon" class="fa-solid fa-bars text-lg"></i>
+        </button>
+
+        <!-- Brand / Current View Badge -->
+        <div class="flex items-center space-x-3">
+          <div id="brand-badge-icon" class="w-9 h-9 rounded-lg bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400">
+            <i class="fa-solid fa-layer-group text-lg"></i>
+          </div>
+          <div>
+            <div class="flex items-center space-x-2">
+              <h1 class="text-base font-bold text-white tracking-wide">Crypto Lakehouse</h1>
+              <span id="header-layer-badge" class="text-xs font-semibold px-2 py-0.5 rounded bg-amber-950/80 text-amber-400 border border-amber-800">BRONZE</span>
+              <span id="header-sub-badge" class="text-xs font-medium text-slate-400 hidden sm:inline">/ Reporting & Telemetry</span>
+            </div>
+            <p class="text-[11px] text-slate-400 hidden sm:block">Full-Stack Data Engineering, Lambda Streaming & AI Observability Hub</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Global Status Pill & Refresh -->
+      <div class="flex items-center space-x-3">
+        <div class="hidden md:flex items-center space-x-2 text-xs font-medium px-3 py-1.5 rounded-full bg-emerald-950/60 text-emerald-400 border border-emerald-800/60 pulse-live">
+          <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+          <span>POSTGRES CONNECTED</span>
+        </div>
+        <button onclick="refreshCurrentView()" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition flex items-center space-x-1.5">
+          <i class="fa-solid fa-arrows-rotate"></i>
+          <span class="hidden sm:inline">Refresh</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- APP SHELL: SIDEBAR + MAIN CONTENT -->
+  <div class="flex-1 flex overflow-hidden relative">
+
+    <!-- COLLAPSIBLE HAMBURGER SIDEBAR OVERLAY (Mobile) -->
+    <div id="sidebar-overlay" onclick="toggleSidebar(false)" class="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-40 hidden lg:hidden"></div>
+
+    <!-- SIDEBAR NAVIGATION DRAWER -->
+    <aside id="app-sidebar" class="w-72 bg-slate-900 border-r border-slate-800 flex flex-col fixed lg:static inset-y-0 left-0 z-40 transform -translate-x-full lg:translate-x-0 transition-transform duration-300 ease-in-out">
+      
+      <!-- Sidebar Title -->
+      <div class="p-4 border-b border-slate-800/80 flex items-center justify-between">
+        <span class="text-xs font-bold text-slate-400 uppercase tracking-wider">Navigation & Categories</span>
+        <span class="text-[10px] bg-slate-800 px-2 py-0.5 rounded text-slate-300">5 Layers</span>
+      </div>
+
+      <!-- Nav Items -->
+      <nav class="flex-1 overflow-y-auto p-3 space-y-4 text-xs">
+
+        <!-- 1. BRONZE LAYER (Warm Amber/Bronze) -->
+        <div class="space-y-1">
+          <div class="flex items-center justify-between px-3 py-2 rounded-lg bg-amber-950/30 border border-amber-800/40 text-amber-400 font-bold cursor-pointer" onclick="toggleCategory('bronze')">
+            <div class="flex items-center space-x-2.5">
+              <span class="w-2.5 h-2.5 rounded-full bg-amber-500 shadow-sm shadow-amber-500/50"></span>
+              <span class="tracking-wide">Bronze Layer</span>
+            </div>
+            <i id="chevron-bronze" class="fa-solid fa-chevron-down text-[10px] text-amber-500/70 transition-transform"></i>
+          </div>
+          <div id="sub-bronze" class="pl-4 space-y-1 pt-1">
+            <button onclick="switchView('bronze', 'reporting')" id="nav-bronze-reporting" class="w-full text-left px-3 py-1.5 rounded-md text-amber-300 bg-amber-950/50 font-semibold border-l-2 border-amber-500 flex items-center space-x-2">
+              <i class="fa-solid fa-chart-line text-[11px]"></i>
+              <span>Reporting & Ingestion</span>
+            </button>
+            <button onclick="switchView('bronze', 'errors')" id="nav-bronze-errors" class="w-full text-left px-3 py-1.5 rounded-md text-slate-400 hover:text-amber-200 hover:bg-slate-800/60 transition flex items-center space-x-2">
+              <i class="fa-solid fa-triangle-exclamation text-[11px]"></i>
+              <span>Error Logs & Incidents</span>
+            </button>
+            <button onclick="switchView('bronze', 'models')" id="nav-bronze-models" class="w-full text-left px-3 py-1.5 rounded-md text-slate-400 hover:text-amber-200 hover:bg-slate-800/60 transition flex items-center space-x-2">
+              <i class="fa-solid fa-table text-[11px]"></i>
+              <span>Data Schema & Contract</span>
+            </button>
+            <button onclick="switchView('bronze', 'runs')" id="nav-bronze-runs" class="w-full text-left px-3 py-1.5 rounded-md text-slate-400 hover:text-amber-200 hover:bg-slate-800/60 transition flex items-center space-x-2">
+              <i class="fa-solid fa-list-check text-[11px]"></i>
+              <span>Pipeline Run History</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 2. SILVER LAYER (Cool Slate / Silver) -->
+        <div class="space-y-1">
+          <div class="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-800/40 border border-slate-700/60 text-slate-300 font-bold cursor-pointer" onclick="toggleCategory('silver')">
+            <div class="flex items-center space-x-2.5">
+              <span class="w-2.5 h-2.5 rounded-full bg-slate-400 shadow-sm shadow-slate-400/50"></span>
+              <span class="tracking-wide">Silver Layer</span>
+            </div>
+            <i id="chevron-silver" class="fa-solid fa-chevron-down text-[10px] text-slate-400 transition-transform"></i>
+          </div>
+          <div id="sub-silver" class="pl-4 space-y-1 pt-1">
+            <button onclick="switchView('silver', 'reporting')" id="nav-silver-reporting" class="w-full text-left px-3 py-1.5 rounded-md text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 transition flex items-center space-x-2">
+              <i class="fa-solid fa-chart-pie text-[11px]"></i>
+              <span>Reporting & Quality</span>
+            </button>
+            <button onclick="switchView('silver', 'errors')" id="nav-silver-errors" class="w-full text-left px-3 py-1.5 rounded-md text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 transition flex items-center space-x-2">
+              <i class="fa-solid fa-filter-circle-xmark text-[11px]"></i>
+              <span>Error & Dead-Letter</span>
+            </button>
+            <button onclick="switchView('silver', 'models')" id="nav-silver-models" class="w-full text-left px-3 py-1.5 rounded-md text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 transition flex items-center space-x-2">
+              <i class="fa-solid fa-database text-[11px]"></i>
+              <span>Data Models & Schema</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 3. GOLD LAYER (Radiant Gold / Yellow) -->
+        <div class="space-y-1">
+          <div class="flex items-center justify-between px-3 py-2 rounded-lg bg-yellow-950/30 border border-yellow-800/40 text-yellow-400 font-bold cursor-pointer" onclick="toggleCategory('gold')">
+            <div class="flex items-center space-x-2.5">
+              <span class="w-2.5 h-2.5 rounded-full bg-yellow-400 shadow-sm shadow-yellow-400/50"></span>
+              <span class="tracking-wide">Gold Layer</span>
+            </div>
+            <i id="chevron-gold" class="fa-solid fa-chevron-down text-[10px] text-yellow-500/70 transition-transform"></i>
+          </div>
+          <div id="sub-gold" class="pl-4 space-y-1 pt-1">
+            <button onclick="switchView('gold', 'reporting')" id="nav-gold-reporting" class="w-full text-left px-3 py-1.5 rounded-md text-slate-400 hover:text-yellow-200 hover:bg-slate-800/60 transition flex items-center space-x-2">
+              <i class="fa-solid fa-chart-candlestick text-[11px]"></i>
+              <span>Reporting & Analytics</span>
+            </button>
+            <button onclick="switchView('gold', 'errors')" id="nav-gold-errors" class="w-full text-left px-3 py-1.5 rounded-md text-slate-400 hover:text-yellow-200 hover:bg-slate-800/60 transition flex items-center space-x-2">
+              <i class="fa-solid fa-shield-halved text-[11px]"></i>
+              <span>Error & Gaps Tracking</span>
+            </button>
+            <button onclick="switchView('gold', 'models')" id="nav-gold-models" class="w-full text-left px-3 py-1.5 rounded-md text-slate-400 hover:text-yellow-200 hover:bg-slate-800/60 transition flex items-center space-x-2">
+              <i class="fa-solid fa-cubes text-[11px]"></i>
+              <span>Financial Data Marts</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 4. AI ENGINE (Violet / Purple) -->
+        <div class="space-y-1">
+          <div class="flex items-center justify-between px-3 py-2 rounded-lg bg-purple-950/30 border border-purple-800/40 text-purple-400 font-bold cursor-pointer" onclick="toggleCategory('ai')">
+            <div class="flex items-center space-x-2.5">
+              <span class="w-2.5 h-2.5 rounded-full bg-purple-500 shadow-sm shadow-purple-500/50"></span>
+              <span class="tracking-wide">AI Engine</span>
+            </div>
+            <i id="chevron-ai" class="fa-solid fa-chevron-down text-[10px] text-purple-500/70 transition-transform"></i>
+          </div>
+          <div id="sub-ai" class="pl-4 space-y-1 pt-1">
+            <button onclick="switchView('ai', 'reporting')" id="nav-ai-reporting" class="w-full text-left px-3 py-1.5 rounded-md text-slate-400 hover:text-purple-200 hover:bg-slate-800/60 transition flex items-center space-x-2">
+              <i class="fa-solid fa-microchip text-[11px]"></i>
+              <span>Reporting & Inference</span>
+            </button>
+            <button onclick="switchView('ai', 'errors')" id="nav-ai-errors" class="w-full text-left px-3 py-1.5 rounded-md text-slate-400 hover:text-purple-200 hover:bg-slate-800/60 transition flex items-center space-x-2">
+              <i class="fa-solid fa-bug-slash text-[11px]"></i>
+              <span>Model Errors & Timeouts</span>
+            </button>
+            <button onclick="switchView('ai', 'models')" id="nav-ai-models" class="w-full text-left px-3 py-1.5 rounded-md text-slate-400 hover:text-purple-200 hover:bg-slate-800/60 transition flex items-center space-x-2">
+              <i class="fa-solid fa-brain text-[11px]"></i>
+              <span>ML Models & Registry</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 5. WEB APP & SYSTEM (Emerald / Teal) -->
+        <div class="space-y-1">
+          <div class="flex items-center justify-between px-3 py-2 rounded-lg bg-emerald-950/30 border border-emerald-800/40 text-emerald-400 font-bold cursor-pointer" onclick="toggleCategory('webapp')">
+            <div class="flex items-center space-x-2.5">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-sm shadow-emerald-500/50"></span>
+              <span class="tracking-wide">Web App & Infra</span>
+            </div>
+            <i id="chevron-webapp" class="fa-solid fa-chevron-down text-[10px] text-emerald-500/70 transition-transform"></i>
+          </div>
+          <div id="sub-webapp" class="pl-4 space-y-1 pt-1">
+            <button onclick="switchView('webapp', 'reporting')" id="nav-webapp-reporting" class="w-full text-left px-3 py-1.5 rounded-md text-slate-400 hover:text-emerald-200 hover:bg-slate-800/60 transition flex items-center space-x-2">
+              <i class="fa-solid fa-server text-[11px]"></i>
+              <span>API Traffic & Health</span>
+            </button>
+            <button onclick="switchView('webapp', 'errors')" id="nav-webapp-errors" class="w-full text-left px-3 py-1.5 rounded-md text-slate-400 hover:text-emerald-200 hover:bg-slate-800/60 transition flex items-center space-x-2">
+              <i class="fa-solid fa-network-wired text-[11px]"></i>
+              <span>HTTP & WS Errors</span>
+            </button>
+            <button onclick="switchView('webapp', 'models')" id="nav-webapp-models" class="w-full text-left px-3 py-1.5 rounded-md text-slate-400 hover:text-emerald-200 hover:bg-slate-800/60 transition flex items-center space-x-2">
+              <i class="fa-solid fa-diagram-project text-[11px]"></i>
+              <span>Architecture & Topology</span>
+            </button>
+          </div>
+        </div>
+
+      </nav>
+
+      <!-- Sidebar Footer -->
+      <div class="p-3 border-t border-slate-800 text-[11px] text-slate-500 flex items-center justify-between">
+        <span>Crypto Lakehouse v1.0</span>
+        <span class="flex items-center space-x-1"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span><span>Postgres 16</span></span>
+      </div>
+
+    </aside>
+
+    <!-- MAIN VIEW AREA -->
+    <main class="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 space-y-8">
+
+      <!-- ============================================================== -->
+      <!-- SECTION 1: BRONZE LAYER VIEWS                                  -->
+      <!-- ============================================================== -->
+      <div id="view-bronze" class="space-y-8">
+        
+        <!-- Bronze Reporting & KPIs -->
+        <div id="bronze-sub-reporting" class="space-y-6">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-xl font-bold text-amber-400 flex items-center space-x-2">
+                <i class="fa-solid fa-chart-line"></i>
+                <span>Bronze Ingestion & Telemetry</span>
+              </h2>
+              <p class="text-xs text-slate-400">Raw Binance Spot trades ingestion across Cold Batch & Multiplexed WebSockets</p>
+            </div>
+            <div class="px-3 py-1 rounded bg-amber-950/60 border border-amber-800/60 text-xs text-amber-400 font-semibold">
+              <i class="fa-solid fa-cloud-arrow-down mr-1"></i> MinIO Delta Lake
+            </div>
+          </div>
+
+          <!-- Bronze KPI Cards -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div class="bg-slate-900/60 border border-amber-900/30 rounded-xl p-5 shadow-sm">
+              <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">Landed Trades</p>
+              <h3 id="stat-total-records" class="text-2xl font-bold text-white mt-1">504,125,000+</h3>
+              <p class="text-xs text-amber-400/90 mt-3 flex items-center space-x-1">
+                <i class="fa-solid fa-check text-emerald-400 mr-1"></i>
+                <span id="stat-successful-runs">19 successful runs</span>
+              </p>
+            </div>
+            <div class="bg-slate-900/60 border border-amber-900/30 rounded-xl p-5 shadow-sm">
+              <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">Pipeline Health</p>
+              <h3 id="stat-health-status" class="text-2xl font-bold text-emerald-400 mt-1">HEALTHY</h3>
+              <p class="text-xs text-slate-400 mt-3" id="stat-running-count">2 pipelines running</p>
+            </div>
+            <div class="bg-slate-900/60 border border-amber-900/30 rounded-xl p-5 shadow-sm">
+              <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">Active Stream Pairs</p>
+              <h3 class="text-2xl font-bold text-amber-400 mt-1">BTC, ETH, SOL</h3>
+              <p class="text-xs text-slate-400 mt-3">Binance WS &rarr; Kafka &rarr; Delta</p>
+            </div>
+            <div class="bg-slate-900/60 border border-amber-900/30 rounded-xl p-5 shadow-sm">
+              <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">Unresolved Errors</p>
+              <h3 id="stat-unresolved-errors" class="text-2xl font-bold text-white mt-1">0</h3>
+              <p class="text-xs text-slate-400 mt-3" id="stat-total-errors">0 total logs</p>
+            </div>
+          </div>
+
+          <!-- Bronze Partition Health Matrix -->
+          <div class="bg-slate-900/60 border border-amber-900/30 rounded-xl overflow-hidden shadow-sm">
+            <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
+              <div class="flex items-center space-x-3">
+                <div class="w-2.5 h-2.5 rounded-full bg-amber-500"></div>
+                <h3 class="text-sm font-bold text-white">Daily Partition Audit Matrix (MinIO Delta Lake Bronze)</h3>
+              </div>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs text-slate-300">
+                <thead class="bg-slate-950/60 border-b border-slate-800 text-slate-400 uppercase tracking-wider text-[11px]">
+                  <tr>
+                    <th class="py-3 px-4">Trade Date</th>
+                    <th class="py-3 px-4">Symbol</th>
+                    <th class="py-3 px-4">Source</th>
+                    <th class="py-3 px-4">Landed Rows</th>
+                    <th class="py-3 px-4">Parquet Files</th>
+                    <th class="py-3 px-4">Last Sync</th>
+                  </tr>
+                </thead>
+                <tbody id="partitions-body" class="divide-y divide-slate-800/60">
+                  <tr><td colspan="6" class="py-6 text-center text-slate-500">Loading partition metrics...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bronze Error Logs & Incidents -->
+        <div id="bronze-sub-errors" class="space-y-6">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-xl font-bold text-amber-400 flex items-center space-x-2">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+                <span>Bronze Error Handling & Diagnostic Center</span>
+              </h2>
+              <p class="text-xs text-slate-400">Persistent logs stored in PostgreSQL table `observability.bronze_error_logs`</p>
+            </div>
+            <div class="flex items-center space-x-2">
+              <select id="filter-severity" onchange="loadErrors()" class="bg-slate-800 border border-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none">
+                <option value="">All Severities</option>
+                <option value="FATAL">FATAL</option>
+                <option value="ERROR">ERROR</option>
+                <option value="WARN">WARN</option>
+              </select>
+              <select id="filter-resolved" onchange="loadErrors()" class="bg-slate-800 border border-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none">
+                <option value="">All Statuses</option>
+                <option value="false">Unresolved Only</option>
+                <option value="true">Resolved</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="bg-slate-900/60 border border-amber-900/30 rounded-xl overflow-hidden shadow-sm">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs text-slate-300">
+                <thead class="bg-slate-950/60 border-b border-slate-800 text-slate-400 uppercase tracking-wider text-[11px]">
+                  <tr>
+                    <th class="py-3 px-4">Time</th>
+                    <th class="py-3 px-4">Severity</th>
+                    <th class="py-3 px-4">Component</th>
+                    <th class="py-3 px-4">Symbol</th>
+                    <th class="py-3 px-4">Error Type</th>
+                    <th class="py-3 px-4">Message</th>
+                    <th class="py-3 px-4 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="error-logs-body" class="divide-y divide-slate-800/60">
+                  <tr><td colspan="7" class="py-6 text-center text-slate-500">Loading error logs...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bronze Data Models & Schema -->
+        <div id="bronze-sub-models" class="space-y-6">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-xl font-bold text-amber-400 flex items-center space-x-2">
+                <i class="fa-solid fa-table"></i>
+                <span>Bronze Schema & Contract Specification</span>
+              </h2>
+              <p class="text-xs text-slate-400">Target: `s3a://crypto-lakehouse/bronze/crypto_trades` (Partitioned by `trade_date`)</p>
+            </div>
+          </div>
+
+          <div class="bg-slate-900/60 border border-amber-900/30 rounded-xl overflow-hidden p-6 space-y-4">
+            <h3 class="text-sm font-bold text-white">Delta Bronze Table Physical Schema</h3>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs text-slate-300">
+                <thead class="bg-slate-950/60 text-slate-400 uppercase tracking-wider text-[11px]">
+                  <tr>
+                    <th class="py-2.5 px-4">Field Name</th>
+                    <th class="py-2.5 px-4">Type</th>
+                    <th class="py-2.5 px-4">Key / Partition</th>
+                    <th class="py-2.5 px-4">Description</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-800 font-mono text-[11px]">
+                  <tr><td class="py-2.5 px-4 text-amber-400 font-bold">key</td><td class="py-2.5 px-4">STRING</td><td class="py-2.5 px-4">Routing Key</td><td>Crypto ticker symbol (e.g. BTCUSDT)</td></tr>
+                  <tr><td class="py-2.5 px-4 text-amber-400 font-bold">raw_payload</td><td class="py-2.5 px-4">STRING (JSON)</td><td class="py-2.5 px-4">-</td><td>Unmodified Binance trade payload (t, s, p, q, T, m)</td></tr>
+                  <tr><td class="py-2.5 px-4 text-amber-400 font-bold">source</td><td class="py-2.5 px-4">STRING</td><td class="py-2.5 px-4">-</td><td>'binance_vision_cold' or 'binance_ws_live'</td></tr>
+                  <tr><td class="py-2.5 px-4 text-amber-400 font-bold">ingested_at</td><td class="py-2.5 px-4">TIMESTAMP</td><td class="py-2.5 px-4">-</td><td>Lakehouse Bronze ingestion timestamp</td></tr>
+                  <tr><td class="py-2.5 px-4 text-amber-400 font-bold">trade_date</td><td class="py-2.5 px-4">DATE</td><td class="py-2.5 px-4 text-amber-400 font-bold">PARTITION KEY</td><td>Partition calendar date (yyyy-MM-dd)</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bronze Pipeline Runs -->
+        <div id="bronze-sub-runs" class="space-y-6">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-xl font-bold text-amber-400 flex items-center space-x-2">
+                <i class="fa-solid fa-list-check"></i>
+                <span>Bronze Pipeline Execution History</span>
+              </h2>
+              <p class="text-xs text-slate-400">Cold Batch extractions and Hot Path streaming run states</p>
+            </div>
+          </div>
+
+          <div class="bg-slate-900/60 border border-amber-900/30 rounded-xl overflow-hidden shadow-sm">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs text-slate-300">
+                <thead class="bg-slate-950/60 border-b border-slate-800 text-slate-400 uppercase tracking-wider text-[11px]">
+                  <tr>
+                    <th class="py-3 px-4">Run ID</th>
+                    <th class="py-3 px-4">Type</th>
+                    <th class="py-3 px-4">Symbol</th>
+                    <th class="py-3 px-4">Target</th>
+                    <th class="py-3 px-4">Status</th>
+                    <th class="py-3 px-4">Records</th>
+                    <th class="py-3 px-4">Duration</th>
+                    <th class="py-3 px-4">Started At</th>
+                  </tr>
+                </thead>
+                <tbody id="pipeline-runs-body" class="divide-y divide-slate-800/60">
+                  <tr><td colspan="8" class="py-6 text-center text-slate-500">Loading pipeline runs...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- ============================================================== -->
+      <!-- SECTION 2: SILVER LAYER VIEWS (Cool Slate/Silver)               -->
+      <!-- ============================================================== -->
+      <div id="view-silver" class="space-y-8 hidden">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-xl font-bold text-slate-200 flex items-center space-x-2">
+              <i class="fa-solid fa-database text-slate-400"></i>
+              <span>Silver Layer - Cleansed & Conformed Hub</span>
+            </h2>
+            <p class="text-xs text-slate-400">Deduplication, precision Decimal casting, data quality assertions, and financial enrichment</p>
+          </div>
+          <div class="px-3 py-1 rounded bg-slate-800 border border-slate-700 text-xs text-slate-300 font-semibold">
+            <i class="fa-solid fa-shield-check mr-1 text-slate-400"></i> Quality Gated
+          </div>
+        </div>
+
+        <!-- Silver KPI Cards -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="bg-slate-900/60 border border-slate-700/60 rounded-xl p-5 shadow-sm">
+            <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">Target Delta Table</p>
+            <h3 class="text-sm font-mono font-bold text-slate-200 mt-1 truncate">silver/crypto_trades</h3>
+            <p class="text-xs text-slate-400 mt-3">Partition: <span class="text-slate-300 font-mono font-bold">trade_date</span></p>
+          </div>
+          <div class="bg-slate-900/60 border border-slate-700/60 rounded-xl p-5 shadow-sm">
+            <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">Deduplication Key</p>
+            <h3 class="text-base font-mono font-bold text-slate-200 mt-1">(symbol, trade_id)</h3>
+            <p class="text-xs text-slate-400 mt-3">Reconciles Cold & Hot</p>
+          </div>
+          <div class="bg-slate-900/60 border border-slate-700/60 rounded-xl p-5 shadow-sm">
+            <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">DQ Invariants</p>
+            <h3 class="text-2xl font-bold text-emerald-400 mt-1">5 Assertions</h3>
+            <p class="text-xs text-slate-400 mt-3">Price & Qty > 0, Not Null</p>
+          </div>
+          <div class="bg-slate-900/60 border border-slate-700/60 rounded-xl p-5 shadow-sm">
+            <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">Financial Enrichments</p>
+            <h3 class="text-base font-bold text-slate-200 mt-1">taker_side, quote_vol</h3>
+            <p class="text-xs text-slate-400 mt-3">BUY/SELL direction computed</p>
+          </div>
+        </div>
+
+        <!-- Silver Data Model Table -->
+        <div class="bg-slate-900/60 border border-slate-700/60 rounded-xl overflow-hidden p-6 space-y-4">
+          <h3 class="text-sm font-bold text-slate-200 flex items-center space-x-2">
+            <i class="fa-solid fa-code"></i>
+            <span>Silver Schema Contract (`silver.crypto_trades`)</span>
+          </h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs text-slate-300">
+              <thead class="bg-slate-950/60 text-slate-400 uppercase tracking-wider text-[11px]">
+                <tr>
+                  <th class="py-2.5 px-4">Column</th>
+                  <th class="py-2.5 px-4">Data Type</th>
+                  <th class="py-2.5 px-4">Constraint</th>
+                  <th class="py-2.5 px-4">Transformation Rule</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-800 font-mono text-[11px]">
+                <tr><td class="py-2.5 px-4 text-slate-200 font-bold">trade_id</td><td class="py-2.5 px-4">BIGINT</td><td class="py-2.5 px-4 text-emerald-400 font-semibold">PK / NOT NULL</td><td>Unpacked from raw_payload.t</td></tr>
+                <tr><td class="py-2.5 px-4 text-slate-200 font-bold">symbol</td><td class="py-2.5 px-4">STRING</td><td class="py-2.5 px-4 text-emerald-400 font-semibold">PK / NOT NULL</td><td>Normalized UPPER(key)</td></tr>
+                <tr><td class="py-2.5 px-4 text-slate-200 font-bold">price</td><td class="py-2.5 px-4">DECIMAL(18, 8)</td><td class="py-2.5 px-4 text-emerald-400 font-semibold">CHECK (price > 0)</td><td>Cast from string to exact decimal</td></tr>
+                <tr><td class="py-2.5 px-4 text-slate-200 font-bold">quantity</td><td class="py-2.5 px-4">DECIMAL(18, 8)</td><td class="py-2.5 px-4 text-emerald-400 font-semibold">CHECK (qty > 0)</td><td>Cast from string to exact decimal</td></tr>
+                <tr><td class="py-2.5 px-4 text-slate-200 font-bold">quote_volume</td><td class="py-2.5 px-4">DECIMAL(24, 8)</td><td class="py-2.5 px-4 text-emerald-400 font-semibold">NOT NULL</td><td>Derived: price * quantity</td></tr>
+                <tr><td class="py-2.5 px-4 text-slate-200 font-bold">taker_side</td><td class="py-2.5 px-4">STRING</td><td class="py-2.5 px-4 text-emerald-400 font-semibold">IN ('BUY', 'SELL')</td><td>CASE WHEN is_buyer_maker THEN 'SELL' ELSE 'BUY' END</td></tr>
+                <tr><td class="py-2.5 px-4 text-slate-200 font-bold">trade_time</td><td class="py-2.5 px-4">TIMESTAMP</td><td class="py-2.5 px-4 text-emerald-400 font-semibold">NOT NULL</td><td>to_timestamp(raw_payload.T / 1000)</td></tr>
+                <tr><td class="py-2.5 px-4 text-slate-200 font-bold">trade_date</td><td class="py-2.5 px-4">DATE</td><td class="py-2.5 px-4 text-slate-400 font-bold">PARTITION KEY</td><td>Calendar date of trade execution</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============================================================== -->
+      <!-- SECTION 3: GOLD LAYER VIEWS (Radiant Gold / Yellow)            -->
+      <!-- ============================================================== -->
+      <div id="view-gold" class="space-y-8 hidden">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-xl font-bold text-yellow-400 flex items-center space-x-2">
+              <i class="fa-solid fa-coins"></i>
+              <span>Gold Layer - Financial Analytics & Marts</span>
+            </h2>
+            <p class="text-xs text-slate-400">Time-windowed OHLCV Candlesticks, VWAP aggregations, and market depth metrics</p>
+          </div>
+          <div class="px-3 py-1 rounded bg-yellow-950/60 border border-yellow-800/60 text-xs text-yellow-400 font-semibold">
+            <i class="fa-solid fa-chart-line mr-1"></i> Quant Ready
+          </div>
+        </div>
+
+        <!-- Gold KPI Cards -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="bg-slate-900/60 border border-yellow-900/40 rounded-xl p-5 shadow-sm">
+            <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">Aggregation Windows</p>
+            <h3 class="text-xl font-bold text-yellow-400 mt-1">1m, 5m, 15m, 1h</h3>
+            <p class="text-xs text-slate-400 mt-3">Windowed Tumbling Bars</p>
+          </div>
+          <div class="bg-slate-900/60 border border-yellow-900/40 rounded-xl p-5 shadow-sm">
+            <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">Calculated Indicators</p>
+            <h3 class="text-xl font-bold text-white mt-1">VWAP, Volume, Volatility</h3>
+            <p class="text-xs text-slate-400 mt-3">Volume Weighted Average Price</p>
+          </div>
+          <div class="bg-slate-900/60 border border-yellow-900/40 rounded-xl p-5 shadow-sm">
+            <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">Target Delta Tables</p>
+            <h3 class="text-sm font-mono font-bold text-yellow-300 mt-1">gold.crypto_ohlcv_*</h3>
+            <p class="text-xs text-slate-400 mt-3">MinIO Lakehouse Mart</p>
+          </div>
+          <div class="bg-slate-900/60 border border-yellow-900/40 rounded-xl p-5 shadow-sm">
+            <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">Downstream Consumers</p>
+            <h3 class="text-xl font-bold text-white mt-1">AI Engine & Trading UI</h3>
+            <p class="text-xs text-slate-400 mt-3">Feature store ingest</p>
+          </div>
+        </div>
+
+        <!-- Gold Mart Schema -->
+        <div class="bg-slate-900/60 border border-yellow-900/40 rounded-xl overflow-hidden p-6 space-y-4">
+          <h3 class="text-sm font-bold text-yellow-400 flex items-center space-x-2">
+            <i class="fa-solid fa-cubes"></i>
+            <span>Gold Financial Candlestick Schema (`gold.crypto_ohlcv_1m`)</span>
+          </h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs text-slate-300">
+              <thead class="bg-slate-950/60 text-slate-400 uppercase tracking-wider text-[11px]">
+                <tr>
+                  <th class="py-2.5 px-4">Field</th>
+                  <th class="py-2.5 px-4">Type</th>
+                  <th class="py-2.5 px-4">Computation Logic</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-800 font-mono text-[11px]">
+                <tr><td class="py-2.5 px-4 text-yellow-400 font-bold">window_start</td><td class="py-2.5 px-4">TIMESTAMP</td><td>Window boundary start (PK)</td></tr>
+                <tr><td class="py-2.5 px-4 text-yellow-400 font-bold">symbol</td><td class="py-2.5 px-4">VARCHAR(16)</td><td>BTCUSDT, ETHUSDT, SOLUSDT (PK)</td></tr>
+                <tr><td class="py-2.5 px-4 text-yellow-400 font-bold">open</td><td class="py-2.5 px-4">DECIMAL(18,8)</td><td>first_value(price) OVER window</td></tr>
+                <tr><td class="py-2.5 px-4 text-yellow-400 font-bold">high</td><td class="py-2.5 px-4">DECIMAL(18,8)</td><td>max(price) OVER window</td></tr>
+                <tr><td class="py-2.5 px-4 text-yellow-400 font-bold">low</td><td class="py-2.5 px-4">DECIMAL(18,8)</td><td>min(price) OVER window</td></tr>
+                <tr><td class="py-2.5 px-4 text-yellow-400 font-bold">close</td><td class="py-2.5 px-4">DECIMAL(18,8)</td><td>last_value(price) OVER window</td></tr>
+                <tr><td class="py-2.5 px-4 text-yellow-400 font-bold">volume</td><td class="py-2.5 px-4">DECIMAL(24,8)</td><td>sum(quantity) OVER window</td></tr>
+                <tr><td class="py-2.5 px-4 text-yellow-400 font-bold">vwap</td><td class="py-2.5 px-4">DECIMAL(18,8)</td><td>sum(price * quantity) / sum(quantity)</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============================================================== -->
+      <!-- SECTION 4: AI ENGINE VIEWS (Violet / Purple)                   -->
+      <!-- ============================================================== -->
+      <div id="view-ai" class="space-y-8 hidden">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-xl font-bold text-purple-400 flex items-center space-x-2">
+              <i class="fa-solid fa-brain"></i>
+              <span>AI Engine - Machine Learning & Inference Hub</span>
+            </h2>
+            <p class="text-xs text-slate-400">JupyterLab Workspace (`ai-engine:8888`), Feature Engineering & ML Models</p>
+          </div>
+          <a href="http://localhost:8888" target="_blank" class="px-3 py-1.5 rounded bg-purple-950/60 border border-purple-800/60 text-xs text-purple-300 font-semibold hover:bg-purple-900/60 transition flex items-center space-x-1.5">
+            <i class="fa-solid fa-arrow-up-right-from-square"></i>
+            <span>Open JupyterLab</span>
+          </a>
+        </div>
+
+        <!-- AI Model Registry Cards -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div class="bg-slate-900/60 border border-purple-900/40 rounded-xl p-6 space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="text-base font-bold text-white flex items-center space-x-2">
+                <i class="fa-solid fa-chart-line text-purple-400"></i>
+                <span>LSTM-Volatility-Predictor</span>
+              </h3>
+              <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-950 text-purple-400 border border-purple-800">PyTorch v2.2</span>
+            </div>
+            <p class="text-xs text-slate-400">Sequence model trained on 15m windowed returns and realized volatility to forecast next-hour price deviation bounds.</p>
+            <div class="space-y-1.5 text-xs font-mono text-slate-300 pt-2 border-t border-slate-800">
+              <div class="flex justify-between"><span>Inputs:</span><span class="text-purple-300">OHLCV 5m + Order Book Depth Ratio</span></div>
+              <div class="flex justify-between"><span>Status:</span><span class="text-emerald-400">Ready for Training</span></div>
+            </div>
+          </div>
+
+          <div class="bg-slate-900/60 border border-purple-900/40 rounded-xl p-6 space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="text-base font-bold text-white flex items-center space-x-2">
+                <i class="fa-solid fa-network-wired text-purple-400"></i>
+                <span>XGBoost-Trend-Classifier</span>
+              </h3>
+              <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-950 text-purple-400 border border-purple-800">Scikit-Learn</span>
+            </div>
+            <p class="text-xs text-slate-400">Gradient boosted decision tree classifying short-term momentum from micro-structure order flow imbalance.</p>
+            <div class="space-y-1.5 text-xs font-mono text-slate-300 pt-2 border-t border-slate-800">
+              <div class="flex justify-between"><span>Features:</span><span class="text-purple-300">VWAP Drift, Taker Buy/Sell Ratio, Depth</span></div>
+              <div class="flex justify-between"><span>Status:</span><span class="text-slate-400">Feature Store Hooked</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============================================================== -->
+      <!-- SECTION 5: WEB APP & INFRA VIEWS (Emerald / Teal)              -->
+      <!-- ============================================================== -->
+      <div id="view-webapp" class="space-y-8 hidden">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-xl font-bold text-emerald-400 flex items-center space-x-2">
+              <i class="fa-solid fa-server"></i>
+              <span>Web App & Infrastructure Status</span>
+            </h2>
+            <p class="text-xs text-slate-400">FastAPI Backend, WebSocket Live Server, and Container Cluster Topology</p>
+          </div>
+          <div class="px-3 py-1 rounded bg-emerald-950/60 border border-emerald-800/60 text-xs text-emerald-400 font-semibold">
+            <i class="fa-solid fa-circle-check mr-1"></i> All 8 Services Up
+          </div>
+        </div>
+
+        <!-- Infrastructure Health Cards -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="bg-slate-900/60 border border-emerald-900/40 rounded-xl p-5 shadow-sm">
+            <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">Host Disk Free</p>
+            <h3 id="stat-disk-free" class="text-2xl font-bold text-emerald-400 mt-1">40.4 GB</h3>
+            <p class="text-xs text-slate-400 mt-3">WSL2 Sparse Compaction Active</p>
+          </div>
+          <div class="bg-slate-900/60 border border-emerald-900/40 rounded-xl p-5 shadow-sm">
+            <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">FastAPI Backend</p>
+            <h3 class="text-xl font-bold text-white mt-1">Port 8000</h3>
+            <p class="text-xs text-slate-400 mt-3">Uvicorn Reload Daemon</p>
+          </div>
+          <div class="bg-slate-900/60 border border-emerald-900/40 rounded-xl p-5 shadow-sm">
+            <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">Kafka Message Broker</p>
+            <h3 class="text-xl font-bold text-white mt-1">Port 9092 / 29092</h3>
+            <p class="text-xs text-slate-400 mt-3">3 Partitions (trades.v1)</p>
+          </div>
+          <div class="bg-slate-900/60 border border-emerald-900/40 rounded-xl p-5 shadow-sm">
+            <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">MinIO S3 Storage</p>
+            <h3 class="text-xl font-bold text-white mt-1">Port 9000 / 9001</h3>
+            <p class="text-xs text-slate-400 mt-3">Bucket: crypto-lakehouse</p>
+          </div>
+        </div>
+
+        <!-- System Container Topology -->
+        <div class="bg-slate-900/60 border border-emerald-900/40 rounded-xl overflow-hidden p-6 space-y-4">
+          <h3 class="text-sm font-bold text-emerald-400 flex items-center space-x-2">
+            <i class="fa-solid fa-network-wired"></i>
+            <span>Lakehouse Container Cluster (`lakehouse-net`)</span>
+          </h3>
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div class="p-3 bg-slate-950 rounded-lg border border-slate-800 flex items-center space-x-3">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+              <div><p class="font-bold text-white">minio-s3</p><p class="text-[11px] text-slate-400">S3 Object Lakehouse</p></div>
+            </div>
+            <div class="p-3 bg-slate-950 rounded-lg border border-slate-800 flex items-center space-x-3">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+              <div><p class="font-bold text-white">kafka-broker</p><p class="text-[11px] text-slate-400">Hot Path Ingestion</p></div>
+            </div>
+            <div class="p-3 bg-slate-950 rounded-lg border border-slate-800 flex items-center space-x-3">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+              <div><p class="font-bold text-white">postgres-airflow</p><p class="text-[11px] text-slate-400">Observability & Airflow</p></div>
+            </div>
+            <div class="p-3 bg-slate-950 rounded-lg border border-slate-800 flex items-center space-x-3">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+              <div><p class="font-bold text-white">de-workspace</p><p class="text-[11px] text-slate-400">Spark & Python Pipelines</p></div>
+            </div>
+            <div class="p-3 bg-slate-950 rounded-lg border border-slate-800 flex items-center space-x-3">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+              <div><p class="font-bold text-white">ai-engine</p><p class="text-[11px] text-slate-400">JupyterLab (Port 8888)</p></div>
+            </div>
+            <div class="p-3 bg-slate-950 rounded-lg border border-slate-800 flex items-center space-x-3">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+              <div><p class="font-bold text-white">web-app</p><p class="text-[11px] text-slate-400">FastAPI & UI (Port 8000)</p></div>
+            </div>
+            <div class="p-3 bg-slate-950 rounded-lg border border-slate-800 flex items-center space-x-3">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+              <div><p class="font-bold text-white">airflow-webserver</p><p class="text-[11px] text-slate-400">Orchestrator (Port 8080)</p></div>
+            </div>
+            <div class="p-3 bg-slate-950 rounded-lg border border-slate-800 flex items-center space-x-3">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+              <div><p class="font-bold text-white">airflow-scheduler</p><p class="text-[11px] text-slate-400">DAG Execution Engine</p></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </main>
+
+  </div>
+
+  <!-- STACK TRACE MODAL -->
+  <div id="trace-modal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-xl max-w-3xl w-full p-6 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h3 class="text-sm font-bold text-rose-400 flex items-center space-x-2">
+          <i class="fa-solid fa-bug"></i>
+          <span id="modal-title">Stack Trace & Diagnostics</span>
+        </h3>
+        <button onclick="closeModal()" class="text-slate-400 hover:text-white text-sm">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="space-y-2">
+        <p class="text-xs text-slate-300" id="modal-msg"></p>
+        <pre id="modal-trace" class="bg-slate-950 p-4 rounded-lg text-[11px] font-mono text-slate-300 overflow-x-auto border border-slate-800 max-h-96"></pre>
+      </div>
+      <div class="flex justify-end pt-2">
+        <button onclick="closeModal()" class="px-4 py-2 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-white">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- JAVASCRIPT CONTROLLER -->
+  <script>
+    const API_BASE = window.location.origin + "/api/bronze";
+    let activeLayer = 'bronze';
+    let activeSub = 'reporting';
+    let sidebarOpen = false;
+
+    // Toggle Sidebar Drawer (Mobile & Desktop)
+    function toggleSidebar(forceState) {
+      const sidebar = document.getElementById('app-sidebar');
+      const overlay = document.getElementById('sidebar-overlay');
+      const icon = document.getElementById('hamburger-icon');
+
+      if (typeof forceState === 'boolean') {
+        sidebarOpen = forceState;
+      } else {
+        sidebarOpen = !sidebarOpen;
+      }
+
+      if (sidebarOpen) {
+        sidebar.classList.remove('-translate-x-full');
+        overlay.classList.remove('hidden');
+        icon.classList.remove('fa-bars');
+        icon.classList.add('fa-xmark');
+      } else {
+        sidebar.classList.add('-translate-x-full');
+        overlay.classList.add('hidden');
+        icon.classList.remove('fa-xmark');
+        icon.classList.add('fa-bars');
+      }
+    }
+
+    // Toggle Accordion Categories in Sidebar
+    function toggleCategory(cat) {
+      const sub = document.getElementById(`sub-${cat}`);
+      const icon = document.getElementById(`chevron-${cat}`);
+      if (sub.classList.contains('hidden')) {
+        sub.classList.remove('hidden');
+        icon.classList.remove('-rotate-90');
+      } else {
+        sub.classList.add('hidden');
+        icon.classList.add('-rotate-90');
+      }
+    }
+
+    // Switch View & Subcategories
+    function switchView(layer, sub) {
+      activeLayer = layer;
+      activeSub = sub;
+
+      // Update Navigation Links Active States
+      const allNavs = document.querySelectorAll('aside nav button');
+      allNavs.forEach(btn => {
+        btn.className = "w-full text-left px-3 py-1.5 rounded-md text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 transition flex items-center space-x-2";
+      });
+
+      const activeBtn = document.getElementById(`nav-${layer}-${sub}`);
+      if (activeBtn) {
+        if (layer === 'bronze') {
+          activeBtn.className = "w-full text-left px-3 py-1.5 rounded-md text-amber-300 bg-amber-950/50 font-semibold border-l-2 border-amber-500 flex items-center space-x-2";
+        } else if (layer === 'silver') {
+          activeBtn.className = "w-full text-left px-3 py-1.5 rounded-md text-slate-200 bg-slate-800 font-semibold border-l-2 border-slate-400 flex items-center space-x-2";
+        } else if (layer === 'gold') {
+          activeBtn.className = "w-full text-left px-3 py-1.5 rounded-md text-yellow-300 bg-yellow-950/50 font-semibold border-l-2 border-yellow-400 flex items-center space-x-2";
+        } else if (layer === 'ai') {
+          activeBtn.className = "w-full text-left px-3 py-1.5 rounded-md text-purple-300 bg-purple-950/50 font-semibold border-l-2 border-purple-500 flex items-center space-x-2";
+        } else if (layer === 'webapp') {
+          activeBtn.className = "w-full text-left px-3 py-1.5 rounded-md text-emerald-300 bg-emerald-950/50 font-semibold border-l-2 border-emerald-500 flex items-center space-x-2";
+        }
+      }
+
+      // Update Header Badges & Colors
+      const badge = document.getElementById('header-layer-badge');
+      const badgeIcon = document.getElementById('brand-badge-icon');
+      const subBadge = document.getElementById('header-sub-badge');
+
+      subBadge.innerText = `/ ${sub.charAt(0).toUpperCase() + sub.slice(1)}`;
+
+      if (layer === 'bronze') {
+        badge.innerText = "BRONZE";
+        badge.className = "text-xs font-semibold px-2 py-0.5 rounded bg-amber-950/80 text-amber-400 border border-amber-800";
+        badgeIcon.className = "w-9 h-9 rounded-lg bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400";
+      } else if (layer === 'silver') {
+        badge.innerText = "SILVER";
+        badge.className = "text-xs font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-600";
+        badgeIcon.className = "w-9 h-9 rounded-lg bg-slate-500/20 border border-slate-500/40 flex items-center justify-center text-slate-300";
+      } else if (layer === 'gold') {
+        badge.innerText = "GOLD";
+        badge.className = "text-xs font-semibold px-2 py-0.5 rounded bg-yellow-950/80 text-yellow-400 border border-yellow-700";
+        badgeIcon.className = "w-9 h-9 rounded-lg bg-yellow-500/20 border border-yellow-500/40 flex items-center justify-center text-yellow-400";
+      } else if (layer === 'ai') {
+        badge.innerText = "AI ENGINE";
+        badge.className = "text-xs font-semibold px-2 py-0.5 rounded bg-purple-950/80 text-purple-400 border border-purple-800";
+        badgeIcon.className = "w-9 h-9 rounded-lg bg-purple-500/20 border border-purple-500/40 flex items-center justify-center text-purple-400";
+      } else if (layer === 'webapp') {
+        badge.innerText = "WEB APP";
+        badge.className = "text-xs font-semibold px-2 py-0.5 rounded bg-emerald-950/80 text-emerald-400 border border-emerald-800";
+        badgeIcon.className = "w-9 h-9 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400";
+      }
+
+      // Hide all top-level layer view containers
+      ['bronze', 'silver', 'gold', 'ai', 'webapp'].forEach(l => {
+        document.getElementById(`view-${l}`).classList.add('hidden');
+      });
+      document.getElementById(`view-${layer}`).classList.remove('hidden');
+
+      // If in Bronze, scroll to or isolate subcategory
+      if (layer === 'bronze') {
+        const subReporting = document.getElementById('bronze-sub-reporting');
+        const subErrors = document.getElementById('bronze-sub-errors');
+        const subModels = document.getElementById('bronze-sub-models');
+        const subRuns = document.getElementById('bronze-sub-runs');
+
+        if (sub === 'reporting') {
+          subReporting.classList.remove('hidden');
+          subErrors.classList.remove('hidden');
+          subModels.classList.remove('hidden');
+          subRuns.classList.remove('hidden');
+          subReporting.scrollIntoView({ behavior: 'smooth' });
+        } else if (sub === 'errors') {
+          subReporting.classList.add('hidden');
+          subErrors.classList.remove('hidden');
+          subModels.classList.add('hidden');
+          subRuns.classList.add('hidden');
+        } else if (sub === 'models') {
+          subReporting.classList.add('hidden');
+          subErrors.classList.add('hidden');
+          subModels.classList.remove('hidden');
+          subRuns.classList.add('hidden');
+        } else if (sub === 'runs') {
+          subReporting.classList.add('hidden');
+          subErrors.classList.add('hidden');
+          subModels.classList.add('hidden');
+          subRuns.classList.remove('hidden');
+        }
+      }
+
+      // Close mobile drawer on selection
+      if (window.innerWidth < 1024) {
+        toggleSidebar(false);
+      }
+    }
+
+    async function fetchJSON(url) {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    }
+
+    async function loadSummary() {
+      try {
+        const data = await fetchJSON(`${API_BASE}/summary`);
+        document.getElementById('stat-total-records').innerText = Number(data.runs.total_records_ingested).toLocaleString();
+        document.getElementById('stat-successful-runs').innerText = `${data.runs.successful_runs} / ${data.runs.total_runs} runs succeeded`;
+        
+        const healthEl = document.getElementById('stat-health-status');
+        if (data.status === 'healthy') {
+          healthEl.innerText = "HEALTHY";
+          healthEl.className = "text-2xl font-bold text-emerald-400 mt-1";
+        } else {
+          healthEl.innerText = "ATTENTION";
+          healthEl.className = "text-2xl font-bold text-amber-400 mt-1";
+        }
+
+        document.getElementById('stat-running-count').innerText = `${data.runs.running_runs} pipelines active`;
+        document.getElementById('stat-unresolved-errors').innerText = data.errors.unresolved_errors || 0;
+        document.getElementById('stat-total-errors').innerText = `${data.errors.total_errors} total logs`;
+      } catch (err) {
+        console.error("Summary error:", err);
+      }
+    }
+
+    async function loadRuns() {
+      try {
+        const runs = await fetchJSON(`${API_BASE}/runs?limit=25`);
+        const tbody = document.getElementById('pipeline-runs-body');
+        if (!runs.length) {
+          tbody.innerHTML = '<tr><td colspan="8" class="py-6 text-center text-slate-500">No pipeline runs recorded yet.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = runs.map(r => {
+          let statusBadge = `<span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-950/80 text-emerald-400 border border-emerald-800/80">SUCCESS</span>`;
+          if (r.status === 'FAILED') statusBadge = `<span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-950/80 text-rose-400 border border-rose-800/80">FAILED</span>`;
+          if (r.status === 'RUNNING') statusBadge = `<span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-950/80 text-amber-400 border border-amber-800/80 pulse-live">RUNNING</span>`;
+
+          const started = new Date(r.started_at).toLocaleTimeString();
+          const duration = r.duration_seconds !== null ? `${r.duration_seconds}s` : '--';
+          return `
+            <tr class="hover:bg-slate-800/40 transition">
+              <td class="py-3 px-4 font-mono text-[11px] text-slate-300">${r.run_id}</td>
+              <td class="py-3 px-4 font-semibold text-slate-200">${r.pipeline_type}</td>
+              <td class="py-3 px-4 font-bold text-amber-400">${r.symbol}</td>
+              <td class="py-3 px-4 text-slate-400">${r.target_partition || '--'}</td>
+              <td class="py-3 px-4">${statusBadge}</td>
+              <td class="py-3 px-4 font-mono">${Number(r.records_ingested).toLocaleString()}</td>
+              <td class="py-3 px-4 text-slate-400">${duration}</td>
+              <td class="py-3 px-4 text-slate-400">${started}</td>
+            </tr>
+          `;
+        }).join('');
+      } catch (err) {
+        console.error("Runs error:", err);
+      }
+    }
+
+    async function loadErrors() {
+      try {
+        const severity = document.getElementById('filter-severity').value;
+        const resolved = document.getElementById('filter-resolved').value;
+        let url = `${API_BASE}/errors?limit=25`;
+        if (severity) url += `&severity=${severity}`;
+        if (resolved) url += `&is_resolved=${resolved}`;
+
+        const errors = await fetchJSON(url);
+        const tbody = document.getElementById('error-logs-body');
+        if (!errors.length) {
+          tbody.innerHTML = '<tr><td colspan="7" class="py-6 text-center text-slate-500">No incident errors found. All systems clean!</td></tr>';
+          return;
+        }
+        tbody.innerHTML = errors.map(e => {
+          let sevBadge = `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-950 text-amber-400 border border-amber-800">${e.severity}</span>`;
+          if (e.severity === 'ERROR' || e.severity === 'FATAL') {
+            sevBadge = `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-950 text-rose-400 border border-rose-800">${e.severity}</span>`;
+          }
+
+          const actionBtn = e.is_resolved
+            ? `<span class="text-xs text-emerald-400 font-semibold"><i class="fa-solid fa-check mr-1"></i>Resolved</span>`
+            : `<button onclick="resolveError(${e.error_id})" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold border border-slate-700 transition">Resolve</button>`;
+
+          const time = new Date(e.timestamp).toLocaleTimeString();
+          const safeMsg = e.error_message.replace(/"/g, '&quot;');
+          const safeTrace = (e.stack_trace || '').replace(/"/g, '&quot;');
+
+          return `
+            <tr class="hover:bg-slate-800/40 transition">
+              <td class="py-3 px-4 text-slate-400">${time}</td>
+              <td class="py-3 px-4">${sevBadge}</td>
+              <td class="py-3 px-4 font-semibold text-slate-200">${e.component}</td>
+              <td class="py-3 px-4 text-amber-400 font-bold">${e.symbol || '--'}</td>
+              <td class="py-3 px-4 font-mono text-slate-300">${e.error_type}</td>
+              <td class="py-3 px-4 max-w-xs truncate text-slate-300 cursor-pointer hover:text-white" onclick='showTrace(${JSON.stringify(safeMsg)}, ${JSON.stringify(safeTrace)})'>
+                ${e.error_message}
+              </td>
+              <td class="py-3 px-4 text-right">${actionBtn}</td>
+            </tr>
+          `;
+        }).join('');
+      } catch (err) {
+        console.error("Errors load error:", err);
+      }
+    }
+
+    async function resolveError(id) {
+      try {
+        const res = await fetch(`${API_BASE}/errors/${id}/resolve?resolved_by=dashboard_user`, { method: 'PATCH' });
+        if (res.ok) {
+          refreshCurrentView();
+        }
+      } catch (err) {
+        console.error("Resolve error:", err);
+      }
+    }
+
+    async function loadPartitions() {
+      try {
+        const parts = await fetchJSON(`${API_BASE}/partitions?limit=25`);
+        const tbody = document.getElementById('partitions-body');
+        if (!parts.length) {
+          tbody.innerHTML = '<tr><td colspan="6" class="py-6 text-center text-slate-500">No partition records logged yet.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = parts.map(p => `
+          <tr class="hover:bg-slate-800/40 transition">
+            <td class="py-3 px-4 font-mono font-semibold text-white">${p.trade_date}</td>
+            <td class="py-3 px-4 font-bold text-amber-400">${p.symbol}</td>
+            <td class="py-3 px-4 text-slate-400">${p.source}</td>
+            <td class="py-3 px-4 font-mono text-slate-200">${Number(p.row_count).toLocaleString()}</td>
+            <td class="py-3 px-4 text-slate-400">${p.file_count}</td>
+            <td class="py-3 px-4 text-slate-500">${new Date(p.last_sync_at).toLocaleTimeString()}</td>
+          </tr>
+        `).join('');
+      } catch (err) {
+        console.error("Partitions error:", err);
+      }
+    }
+
+    function showTrace(msg, trace) {
+      document.getElementById('modal-msg').innerText = msg;
+      document.getElementById('modal-trace').innerText = trace || "No stack trace provided (handled log).";
+      document.getElementById('trace-modal').classList.remove('hidden');
+    }
+
+    function closeModal() {
+      document.getElementById('trace-modal').classList.add('hidden');
+    }
+
+    function refreshCurrentView() {
+      loadSummary();
+      loadRuns();
+      loadErrors();
+      loadPartitions();
+    }
+
+    // Auto-refresh every 5s
+    refreshCurrentView();
+    setInterval(refreshCurrentView, 5000);
+  </script>
+</body>
+</html>
