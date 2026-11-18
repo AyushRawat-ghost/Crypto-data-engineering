@@ -76,6 +76,21 @@ checkpoints/
 _delta_log/
 
 # ==============================================================================
+# dbt (Data Build Tool)
+# ==============================================================================
+target/
+*/target/
+dbt_packages/
+*/dbt_packages/
+dbt_modules/
+*/dbt_modules/
+profiles.yml
+*/profiles.yml
+*.user.yml
+*.duckdb
+*.duckdb.wal
+
+# ==============================================================================
 # Archives & Compressed Data Downloads
 # ==============================================================================
 *.zip

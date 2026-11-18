@@ -35,7 +35,7 @@ export default function App() {
         fetch('/api/bronze/runs?limit=25').then(r => r.ok ? r.json() : []),
         fetch('/api/bronze/errors?limit=50').then(r => r.ok ? r.json() : []),
         fetch('/api/bronze/partitions').then(r => r.ok ? r.json() : []),
-        fetch('/api/layers/silver/summary').then(r => r.ok ? r.json() : null),
+        fetch('/api/silver/summary').then(r => r.ok ? r.json() : fetch('/api/layers/silver/summary').then(r2 => r2.ok ? r2.json() : null)),
         fetch('/api/layers/gold/summary').then(r => r.ok ? r.json() : null),
         fetch('/api/layers/ai/summary').then(r => r.ok ? r.json() : null),
         fetch('/api/layers/webapp/summary').then(r => r.ok ? r.json() : null),

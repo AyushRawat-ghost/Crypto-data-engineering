@@ -1,14 +1,29 @@
+import os
+import sys
 import argparse
 import logging
-from delta.tables inport DeltaTable
-from pyspark.sql import DataFrame,SparkSession
-from pyspak.sql.tupes import LognType, StringType,BooleanType,DecimalType
+from pathlib import Path
 
+# Ensure data_engineering directory is in sys.path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from delta.tables import DeltaTable
+from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql.types import (
+    LongType,
+    StringType,
+    BooleanType,
+    DecimalType,
+    TimestampType,
+    DateType,
+)
 from pyspark.sql.functions import (
     col,
     from_json,
     when,
     to_date,
+    to_timestamp,
+    from_unixtime,
     round as spark_round,
     coalesce,
     array,
@@ -17,36 +32,52 @@ from pyspark.sql.functions import (
     size,
     current_timestamp,
     xxhash64,
-    LongType
 )
 from config.base_settings import settings
-from config.SparkSession import get_spark_session
+from config.spark_session import get_spark_session
 from batch.schemas.silver_schemas import (
     BRONZE_RAW_PAYLOAD_SCHEMA,
     SILVER_TRADES_SCHEMA,
-    QUARANTINE_TRADES_SCHEMA
+    QUARANTINE_TRADES_SCHEMA,
 )
 
-logging.baseConfig(
-    level = logging.INFO,
-    format = "%(asctime)s [%(levelname)s] %(name)s %(message)s"
+# Optional database logger for lakehouse observability
+try:
+    from monitoring.db_logger import (
+        start_pipeline_run,
+        finish_pipeline_run,
+        log_pipeline_error,
+        upsert_partition_metrics,
+    )
+    HAS_DB_LOGGER = True
+except ImportError:
+    HAS_DB_LOGGER = False
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s %(message)s"
 )
-logger  = logging.getLogger("batch.branze_to_silver")
+logger = logging.getLogger("batch.bronze_to_silver")
 
-def evaluate_and_split_partition(raw_df : DataFrame)-> tuple[DataFrame,DataFrame]:
 
+def evaluate_and_split_partition(raw_df: DataFrame) -> tuple[DataFrame, DataFrame]:
+    """
+    Parses Bronze raw payloads, validates against data quality rules,
+    and splits into pristine Silver trades and quarantined DLQ records.
+    """
     parsed_df = raw_df.select(
         col("key"),
         col("raw_payload"),
         col("source"),
         col("trade_date").alias("bronze_trade_date"),
-        from_json(col("raw_payload"),BRONZE_RAW_PAYLOAD_SCHEMA).alias('payload'),
+        from_json(col("raw_payload"), BRONZE_RAW_PAYLOAD_SCHEMA).alias("payload"),
     )
 
+    # Handle both microsecond (Binance Vision) and millisecond (WebSocket) epoch timestamps
     ts_seconds = when(
-        col("paload.T") > 100_000_000_000_000,
-        col('payload.T')/1_000_000.0
-    ).otherwise(col('payload.T')/1_000.0)
+        col("payload.T") > 100_000_000_000_000,
+        col("payload.T") / 1_000_000.0
+    ).otherwise(col("payload.T") / 1_000.0)
 
     staged_df = parsed_df.select(
         col("key"),
@@ -55,14 +86,19 @@ def evaluate_and_split_partition(raw_df : DataFrame)-> tuple[DataFrame,DataFrame
         col("bronze_trade_date"),
         col("payload"),
         col("payload.t").cast(LongType()).alias("trade_id"),
-        col
+        coalesce(col("payload.s"), col("key")).alias("symbol"),
+        col("payload.p").cast(DecimalType(18, 8)).alias("price"),
+        col("payload.q").cast(DecimalType(18, 8)).alias("quantity"),
+        col("payload.m").cast(BooleanType()).alias("is_buyer_maker"),
+        to_timestamp(from_unixtime(ts_seconds)).alias("trade_time"),
     )
 
+    # Apply Data Quality Rules
     evaluated_df = staged_df.withColumn(
         "failed_rules",
         array_compact(
             array(
-                when(col("payload").isNull(),lit("MALFORMED_JSON")),
+                when(col("payload").isNull(), lit("MALFORMED_JSON")),
                 when(col("trade_id").isNull(), lit("MISSING_TRADE_ID")),
                 when(col("symbol").isNull() | (col("symbol") == ""), lit("MISSING_SYMBOL")),
                 when(col("price").isNull() | (col("price") <= 0), lit("INVALID_PRICE")),
@@ -73,27 +109,187 @@ def evaluate_and_split_partition(raw_df : DataFrame)-> tuple[DataFrame,DataFrame
         )
     )
 
+    # Split Clean vs Quarantined records
     clean_silver_df = (
-        evaluated_df.filter(size(col("failed_rules"))==0)
+        evaluated_df.filter(size(col("failed_rules")) == 0)
         .withColumn(
             "quote_volume",
-            spark_round(col("price")*col("quantity"),8).cast(DecimalType(24,8)),
+            spark_round(col("price") * col("quantity"), 8).cast(DecimalType(24, 8)),
         )
         .withColumn(
             "taker_side",
-            when(col("is_buyer_maker"),"SELL").otherwise("BUY"),
+            when(col("is_buyer_maker"), lit("SELL")).otherwise(lit("BUY")),
         )
-        .withColumn("trade_date",to_date(col("trade_time")))
-        .dropDuplicates(["symbol","trade_id"])
-        .sortWithPartitions("symbol","trade_time")
-        .select(*[f.name for f in SILVER_TRADES_SCHEMA])
+        .withColumn("trade_date", to_date(col("trade_time")))
+        .dropDuplicates(["symbol", "trade_id"])
+        .sortWithinPartitions("symbol", "trade_time")
+        .select(*[f.name for f in SILVER_TRADES_SCHEMA.fields])
     )
 
     quarantine_df = (
-        evaluated_df.filter(size(col("fialed_rules"))>0)
+        evaluated_df.filter(size(col("failed_rules")) > 0)
         .withColumn(
             "record_hash",
-            xxhash64(coalesce(col("raw_payload"),lit("")),coalesce(col("source")))
+            xxhash64(coalesce(col("raw_payload"), lit("")), coalesce(col("source"), lit("")))
         )
+        .withColumn("quarantined_at", current_timestamp())
+        .withColumn("trade_date", col("bronze_trade_date"))
+        .dropDuplicates(["record_hash"])
+        .select(*[f.name for f in QUARANTINE_TRADES_SCHEMA.fields])
     )
 
+    return clean_silver_df, quarantine_df
+
+
+def upsert_to_silver(spark: SparkSession, silver_df: DataFrame, silver_path: str, partition_date: str):
+    """Upserts clean Silver records into the target Delta Lake table."""
+    if not DeltaTable.isDeltaTable(spark, silver_path):
+        logger.info(f"Silver table not found. Creating new Delta table at {silver_path}")
+        (
+            silver_df.write.format("delta")
+            .mode("overwrite")
+            .partitionBy("trade_date")
+            .save(silver_path)
+        )
+        return
+
+    silver_table = DeltaTable.forPath(spark, silver_path)
+    (
+        silver_table.alias("target")
+        .merge(
+            silver_df.alias("source"),
+            f"""
+            target.trade_date = '{partition_date}'
+            AND target.symbol = source.symbol
+            AND target.trade_id = source.trade_id
+            """
+        )
+        .whenNotMatchedInsertAll()
+        .execute()
+    )
+
+
+def upsert_to_quarantine(spark: SparkSession, quarantine_df: DataFrame, quarantine_path: str):
+    """Appends rejected/malformed records into the Quarantine Dead-Letter Queue."""
+    if quarantine_df.rdd.isEmpty():
+        return
+
+    bad_count = quarantine_df.count()
+    logger.warning(f"Routing {bad_count} bad record(s) to quarantine table {quarantine_path}")
+
+    if not DeltaTable.isDeltaTable(spark, quarantine_path):
+        logger.info(f"Quarantine table not found. Creating new Delta table at {quarantine_path}")
+        (
+            quarantine_df.write.format("delta")
+            .mode("overwrite")
+            .partitionBy("trade_date")
+            .save(quarantine_path)
+        )
+        return
+
+    dlq_table = DeltaTable.forPath(spark, quarantine_path)
+    (
+        dlq_table.alias("target")
+        .merge(
+            quarantine_df.alias("source"),
+            "target.record_hash = source.record_hash"
+        )
+        .whenNotMatchedInsertAll()
+        .execute()
+    )
+
+
+def run_bronze_to_silver(target_date: str | None = None):
+    """Main orchestration for Bronze to Silver & Quarantine ETL."""
+    run_id = f"silver_batch_{target_date or 'all'}"
+    if HAS_DB_LOGGER:
+        start_pipeline_run(
+            pipeline_type="SILVER_BATCH",
+            symbol="ALL",
+            target_partition=target_date,
+            run_id=run_id
+        )
+
+    spark = get_spark_session("Batch-Bronze-To-Silver-With-Quarantine")
+    spark.sparkContext.setLogLevel("WARN")
+    spark.conf.set("spark.sql.shuffle.partitions", "32")
+
+    bronze_path = f"s3a://{settings.s3_bucket}/bronze/crypto_trades"
+    silver_path = f"s3a://{settings.s3_bucket}/silver/crypto_trades"
+    quarantine_path = f"s3a://{settings.s3_bucket}/quarantine/crypto_trades_dlq"
+
+    total_silver_ingested = 0
+    total_quarantine_ingested = 0
+
+    try:
+        bronze_df = spark.read.format("delta").load(bronze_path)
+        if target_date:
+            dates_to_process = [target_date]
+        else:
+            logger.info("Scanning Bronze partitions...")
+            dates_to_process = sorted([
+                str(row["trade_date"])
+                for row in bronze_df.select("trade_date").distinct().collect()
+                if row["trade_date"] is not None
+            ])
+
+        logger.info(f"Found {len(dates_to_process)} partition(s) to process.")
+
+        for idx, p_date in enumerate(dates_to_process, start=1):
+            logger.info(f"[{idx}/{len(dates_to_process)}] Processing trade_date={p_date}...")
+            day_bronze_df = bronze_df.filter(col("trade_date") == p_date)
+
+            clean_silver_df, quarantine_df = evaluate_and_split_partition(day_bronze_df)
+
+            silver_count = clean_silver_df.count()
+            quarantine_count = quarantine_df.count()
+            total_silver_ingested += silver_count
+            total_quarantine_ingested += quarantine_count
+
+            upsert_to_silver(spark, clean_silver_df, silver_path, p_date)
+            upsert_to_quarantine(spark, quarantine_df, quarantine_path)
+
+            logger.info(
+                f"[{idx}/{len(dates_to_process)}] Finished trade_date={p_date}: "
+                f"{silver_count:,} silver records, {quarantine_count:,} quarantined"
+            )
+
+        if HAS_DB_LOGGER:
+            finish_pipeline_run(
+                run_id=run_id,
+                status="SUCCESS",
+                records_ingested=total_silver_ingested,
+                bytes_processed=0
+            )
+
+        logger.info(
+            f"Bronze -> Silver + Quarantine pipeline completed successfully. "
+            f"Total Silver: {total_silver_ingested:,}, Total Quarantined: {total_quarantine_ingested:,}"
+        )
+
+    except Exception as e:
+        logger.error(f"Pipeline error: {e}", exc_info=True)
+        if HAS_DB_LOGGER:
+            log_pipeline_error(
+                component="bronze_to_silver",
+                error_type=type(e).__name__,
+                error_message=str(e),
+                symbol="ALL",
+                run_id=run_id,
+                severity="FATAL"
+            )
+            finish_pipeline_run(
+                run_id=run_id,
+                status="FAILED",
+                error_summary=str(e)
+            )
+        raise
+    finally:
+        spark.stop()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Bronze to Silver & Quarantine ETL")
+    parser.add_argument("--date", type=str, default=None, help="Optional YYYY-MM-DD partition")
+    args = parser.parse_args()
+    run_bronze_to_silver(target_date=args.date)
