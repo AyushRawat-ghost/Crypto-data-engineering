@@ -160,3 +160,4 @@ $RECYCLE.BIN/
 *.swp
 *.swo
 *~
+docs/syntax_and_transformations_guide.md

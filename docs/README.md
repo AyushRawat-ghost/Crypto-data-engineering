@@ -12,6 +12,7 @@ Welcome to the architectural and engineering documentation for the **Crypto Lake
 | **[Data Flow Diagrams (DFD)](file:///c:/Users/ayush/Git%20Repo/Archived/Crypto-data-engineering/docs/data_flow_diagram.md)** | Level 0, 1 & 2 DFDs | System context diagram, internal subsystem flows, and detailed Level 2 Silver invariant validation & DLQ routing. |
 | **[Medallion Pipeline Flow](file:///c:/Users/ayush/Git%20Repo/Archived/Crypto-data-engineering/docs/medallion_pipeline_flow.md)** | Sequence & State Diagrams | Sequence diagram from exchange tick to Gold marts, state machine transitions, and idempotency guarantees. |
 | **[Entity-Relationship Diagram](file:///c:/Users/ayush/Git%20Repo/Archived/Crypto-data-engineering/docs/er_diagram.md)** | ER Diagram & Specs | Relational schemas for Bronze, Silver, Quarantine DLQ, Gold OHLCV marts, AI feature stores, and PostgreSQL tables. |
+| **[Syntax & Transformations Guide](file:///c:/Users/ayush/Git%20Repo/Archived/Crypto-data-engineering/docs/syntax_and_transformations_guide.md)** | Code Reference & Cheat Sheet | Deep dive into PySpark Delta expressions, dbt macros, DuckDB window frames, and quantitative feature math. |
 | **[Technology Stack Matrix](file:///c:/Users/ayush/Git%20Repo/Archived/Crypto-data-engineering/docs/tech_stack.md)** | Matrix & Catalog | Comprehensive guide of all engines (Kafka, Spark, Delta Lake, DuckDB, dbt, FastAPI, React, PyTorch). |
 
 ---

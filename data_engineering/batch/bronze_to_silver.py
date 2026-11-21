@@ -172,11 +172,10 @@ def upsert_to_silver(spark: SparkSession, silver_df: DataFrame, silver_path: str
 
 def upsert_to_quarantine(spark: SparkSession, quarantine_df: DataFrame, quarantine_path: str):
     """Appends rejected/malformed records into the Quarantine Dead-Letter Queue."""
-    if quarantine_df.rdd.isEmpty():
+    if quarantine_df.limit(1).count() == 0:
         return
 
-    bad_count = quarantine_df.count()
-    logger.warning(f"Routing {bad_count} bad record(s) to quarantine table {quarantine_path}")
+    logger.warning(f"Routing bad record(s) to quarantine table {quarantine_path}")
 
     if not DeltaTable.isDeltaTable(spark, quarantine_path):
         logger.info(f"Quarantine table not found. Creating new Delta table at {quarantine_path}")
@@ -213,7 +212,7 @@ def run_bronze_to_silver(target_date: str | None = None):
 
     spark = get_spark_session("Batch-Bronze-To-Silver-With-Quarantine")
     spark.sparkContext.setLogLevel("WARN")
-    spark.conf.set("spark.sql.shuffle.partitions", "32")
+    spark.conf.set("spark.sql.shuffle.partitions", "16")
 
     bronze_path = f"s3a://{settings.s3_bucket}/bronze/crypto_trades"
     silver_path = f"s3a://{settings.s3_bucket}/silver/crypto_trades"
@@ -224,24 +223,49 @@ def run_bronze_to_silver(target_date: str | None = None):
 
     try:
         bronze_df = spark.read.format("delta").load(bronze_path)
+        batches = []
+
         if target_date:
-            logger.info(f"Targeting single partition trade_date={target_date}...")
-            target_bronze_df = bronze_df.filter(col("trade_date") == target_date)
+            partitions = [target_date]
         else:
-            logger.info("Processing Bronze dataset in distributed parallel batch...")
-            target_bronze_df = bronze_df
+            logger.info("Discovering Bronze partitions via S3 storage...")
+            import boto3
+            s3 = boto3.client(
+                "s3",
+                endpoint_url=settings.s3_endpoint,
+                aws_access_key_id=settings.aws_access_key_id,
+                aws_secret_access_key=settings.aws_secret_access_key,
+            )
+            paginator = s3.get_paginator("list_objects_v2")
+            pages = paginator.paginate(
+                Bucket=settings.s3_bucket,
+                Prefix="bronze/crypto_trades/",
+                Delimiter="/"
+            )
+            discovered_dates = []
 
-        clean_silver_df, quarantine_df = evaluate_and_split_partition(target_bronze_df)
+            for p in pages:
+                for cp in p.get("CommonPrefixes", []):
+                    prefix = cp["Prefix"]
+                    if "trade_date=" in prefix:
+                        d = prefix.split("trade_date=")[-1].rstrip("/")
+                        if d.startswith(("19", "20")):
+                            discovered_dates.append(d)
 
-        silver_count = clean_silver_df.count()
-        quarantine_count = quarantine_df.count()
-        total_silver_ingested += silver_count
-        total_quarantine_ingested += quarantine_count
+            partitions = sorted(set(discovered_dates))
+            logger.info(f"Discovered {len(partitions)} valid daily Bronze partition(s) to process.")
 
-        logger.info(f"Evaluated records -> Clean Silver: {silver_count:,}, Quarantine: {quarantine_count:,}")
+        for idx, p_date in enumerate(partitions, 1):
+            logger.info(f"[{idx}/{len(partitions)}] Processing partition trade_date={p_date}...")
+            partition_bronze_df = bronze_df.filter(col("trade_date") == p_date)
 
-        upsert_to_silver(spark, clean_silver_df, silver_path, target_date)
-        upsert_to_quarantine(spark, quarantine_df, quarantine_path)
+            clean_silver_df, quarantine_df = evaluate_and_split_partition(partition_bronze_df)
+
+            upsert_to_silver(spark, clean_silver_df, silver_path)
+            upsert_to_quarantine(spark, quarantine_df, quarantine_path)
+
+            logger.info(f"[{idx}/{len(partitions)}] Successfully processed {p_date}")
+            spark.catalog.clearCache()
 
         if HAS_DB_LOGGER:
             finish_pipeline_run(

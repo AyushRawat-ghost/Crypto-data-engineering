@@ -1,6 +1,13 @@
-{% macro calculate_vmap(quote_volume='quote_volume',quantity_col='quantity',precision=8)%}
+{% macro calculate_vwap(quote_volume='quote_volume', quantity_col='quantity', precision=8) %}
     ROUND(
-        sum({{quote_volume_col}})/NULLIF(sum({{quantity_col}}),0),
-        {{precision}}
+        CASE 
+            WHEN SUM({{ quantity_col }}) = 0 THEN NULL
+            ELSE SUM({{ quote_volume }}) / SUM({{ quantity_col }})
+        END,
+        {{ precision }}
     )
-{%endmacro%}
+{% endmacro %}
+
+{% macro calculate_vmap(quote_volume='quote_volume', quantity_col='quantity', precision=8) %}
+    {{ calculate_vwap(quote_volume, quantity_col, precision) }}
+{% endmacro %}

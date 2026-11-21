@@ -8,6 +8,10 @@ sources:
         description: "Tick-by-tick financial trades deduplicated by (symbol, trade_id)"
         meta:
           external_location: "delta_scan('s3://crypto-lakehouse/silver/crypto_trades')"
+      - name: crypto_trades_dlq
+        description: "Quarantined records failing invariant rules"
+        meta:
+          external_location: "delta_scan('s3://crypto-lakehouse/quarantine/crypto_trades_dlq')"
 
   - name: quarantine_lakehouse
     description: "Dead-Letter Queue (DLQ) Delta tables holding breached records"

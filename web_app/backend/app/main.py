@@ -6,6 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from app.routers.bronze_reporting import router as bronze_router
 from app.routers.silver_reporting import router as silver_router
+from app.routers.gold_reporting import router as gold_router
 from app.routers.lakehouse_overview import router as layers_router
 
 app = FastAPI(
@@ -26,6 +27,7 @@ app.add_middleware(
 # Mount Routers
 app.include_router(bronze_router)
 app.include_router(silver_router)
+app.include_router(gold_router)
 app.include_router(layers_router)
 
 # Mount React Frontend Distribution

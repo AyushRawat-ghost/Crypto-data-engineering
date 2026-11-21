@@ -43,34 +43,11 @@ def get_silver_summary():
         ]
     }
 
+from app.routers.gold_reporting import get_gold_summary as fetch_gold_summary
+
 @router.get("/gold/summary")
 def get_gold_summary():
-    return {
-        "status": "planned",
-        "theme_color": "#FACC15",
-        "metrics": {
-            "target_tables": ["gold.ohlcv_1m", "gold.ohlcv_5m", "gold.vwap_hourly"],
-            "aggregation_engine": "Spark Streaming / dbt",
-            "candle_types": ["1m", "5m", "15m", "1h", "1d"],
-            "metrics_computed": ["Open", "High", "Low", "Close", "Volume", "VWAP", "TradeCount"]
-        },
-        "model_schema": {
-            "table": "gold.crypto_ohlcv_1m",
-            "columns": [
-                {"name": "window_start", "type": "TIMESTAMPTZ", "key": "PK"},
-                {"name": "window_end", "type": "TIMESTAMPTZ", "key": ""},
-                {"name": "symbol", "type": "VARCHAR(16)", "key": "PK"},
-                {"name": "open", "type": "DECIMAL(18,8)", "key": ""},
-                {"name": "high", "type": "DECIMAL(18,8)", "key": ""},
-                {"name": "low", "type": "DECIMAL(18,8)", "key": ""},
-                {"name": "close", "type": "DECIMAL(18,8)", "key": ""},
-                {"name": "volume", "type": "DECIMAL(24,8)", "key": ""},
-                {"name": "vwap", "type": "DECIMAL(18,8)", "key": ""},
-                {"name": "trades_count", "type": "BIGINT", "key": ""}
-            ]
-        },
-        "errors": []
-    }
+    return fetch_gold_summary()
 
 @router.get("/ai/summary")
 def get_ai_summary():

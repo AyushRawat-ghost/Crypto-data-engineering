@@ -15,7 +15,9 @@ RUN pip install --no-cache-dir \
     uvicorn[standard] \
     websockets \
     confluent-kafka \
-    boto3
+    boto3 \
+    psycopg2-binary \
+    duckdb
 
 WORKDIR /workspace/web_app
 

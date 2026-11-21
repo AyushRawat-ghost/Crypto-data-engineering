@@ -1,3 +1,3 @@
-{%macro time_bucket(interval_str,timestamp_col='trade+time')%}
- time_bucket(INTERVAL '{{interval_str}}',{{timestamp_col}})
- {%endmacro%}
+{% macro time_bucket(interval_str, timestamp_col='trade_time') %}
+    time_bucket(INTERVAL '{{ interval_str | replace("'", "") }}', {{ timestamp_col }})
+{% endmacro %}
