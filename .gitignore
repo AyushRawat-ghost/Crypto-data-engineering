@@ -13,6 +13,19 @@
 *credentials*.json
 *service_account*.json
 token.json
+.aws/
+.gcp/
+.azure/
+
+# ==============================================================================
+# Cloud Infrastructure & Terraform
+# ==============================================================================
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+terraform.tfvars
+terraform.tfvars.json
 
 # ==============================================================================
 # Python & Virtual Environments
@@ -87,8 +100,6 @@ dbt_modules/
 profiles.yml
 */profiles.yml
 *.user.yml
-*.duckdb
-*.duckdb.wal
 
 # ==============================================================================
 # Archives & Compressed Data Downloads
@@ -134,6 +145,8 @@ ai_engine/runs/
 .ipynb_checkpoints
 */.ipynb_checkpoints/*
 wandb/
+mlruns/
+.mlflow/
 
 # ==============================================================================
 # Testing & Code Quality
@@ -160,4 +173,3 @@ $RECYCLE.BIN/
 *.swp
 *.swo
 *~
-docs/syntax_and_transformations_guide.md

@@ -1,72 +1,74 @@
-# ⚡ Real-Time Crypto Lakehouse & AI Microstructure Platform
+# ⚡ Real-Time Crypto Lakehouse Platform
 
-A production-grade, end-to-end **Cryptocurrency Lakehouse and Machine Learning Platform** implementing a dual-path (Lambda/Kappa) streaming and batch architecture. The system ingests tick-level trade and order book data for major crypto pairs (`BTCUSDT`, `ETHUSDT`, `SOLUSDT`), enforces strict financial invariants across a **Medallion Architecture (Bronze $\to$ Silver $\to$ Gold + Quarantine DLQ)**, and serves analytics and ML features through a **FastAPI + React Observability Hub**.
+A production-grade, end-to-end **Cryptocurrency Lakehouse & Data Engineering Platform** implementing a dual-path (Lambda/Kappa) streaming and batch architecture. The system ingests tick-level trade and order book data for major crypto pairs (`BTCUSDT`, `ETHUSDT`, `SOLUSDT`), enforces strict financial invariants across an ACID **Medallion Architecture (Bronze $\to$ Silver $\to$ Gold + Quarantine DLQ)**, orchestrates continuous pipelines via **Apache Airflow**, and serves telemetry and analytics through a **FastAPI + React Observability Hub**.
 
 ---
 
 ## 🏛️ System Architecture
 
-```
-                                      ┌─────────────────────────────────────────────────────────┐
-                                      │                    DATA INGESTION                       │
-                                      └────────────────────────────┬────────────────────────────┘
-                                                                   │
-                                     ┌─────────────────────────────┴────────────────────────────┐
-                                     ▼                                                          ▼
-                     ┌──────────────────────────────┐                           ┌──────────────────────────────┐
-                     │          COLD PATH           │                           │           HOT PATH           │
-                     │  Binance Vision Data Dumps   │                           │ Binance Real-Time WebSocket  │
-                     │ (Historical Monthly Batches) │                           │  (BTC, ETH, SOL Multiplexer) │
-                     └──────────────┬───────────────┘                           └──────────────┬───────────────┘
-                                    │                                                          │
-                                    │ Direct S3 Upload                                         ▼
-                                    │                                            ┌───────────────────────────┐
-                                    │                                            │    Apache Kafka Broker    │
-                                    │                                            │  (crypto.trades.v1 topic) │
-                                    │                                            └─────────────┬─────────────┘
-                                    │                                                          │
-                                    │                                                          ▼
-                                    │                                            ┌───────────────────────────┐
-                                    │                                            │ Spark Structured Stream   │
-                                    │                                            │ (Continuous Micro-Batch)  │
-                                    │                                            └─────────────┬─────────────┘
-                                    │                                                          │
-                                    └──────────────────────────┬───────────────────────────────┘
-                                                               │
-                                                               ▼
-                     ┌──────────────────────────────────────────────────────────────────────────────────┐
-                     │                  BRONZE LAYER (s3a://crypto-lakehouse/bronze/)                   │
-                     │           874M+ Raw JSON Payloads · Immutable Delta Lake Partitioning            │
-                     └─────────────────────────────────────────┬────────────────────────────────────────┘
-                                                               │
-                                                               ▼
-                     ┌──────────────────────────────────────────────────────────────────────────────────┐
-                     │             SILVER LAYER ETL (data_engineering/batch/bronze_to_silver.py)        │
-                     │   Timestamp Epoch Fix (µs/ms) · Decimal(18,8) Precision · (symbol, t) Dedup     │
-                     └────────────────────────┬────────────────────────────────┬────────────────────────┘
-                                              │                                │
-                           7 Data Quality Invariants Met                       │ Violates Quality Invariant
-                                              ▼                                ▼
-┌────────────────────────────────────────────────────────────────────────┐ ┌────────────────────────────────────────────────────┐
-│              SILVER TABLE (silver.crypto_trades)                       │ │        QUARANTINE DLQ (quarantine.crypto_trades_dlq)    │
-│  trade_id (PK), symbol (PK), price, quantity, quote_volume,           │ │  record_hash (PK), raw_payload, failed_rules,    │
-│  taker_side (BUY/SELL), is_buyer_maker, trade_time, trade_date (PART) │ │  quarantined_at, trade_date (PART)               │
-└───────────────────────────────────┬────────────────────────────────────┘ └────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
-┌───────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│              GOLD LAYER MARTS (data_engineering/crypto_lakehouse_dbt_gold/)                           │
-│     dbt-duckdb Powered Models · 1m / 5m / 1h OHLCV Candlesticks · Continuous Rolling VWAP             │
-└───────────────────────────────────┬───────────────────────────────────────────────────────────────────┘
-                                    │
-                  ┌─────────────────┴──────────────────┐
-                  ▼                                    ▼
-┌───────────────────────────────────┐ ┌─────────────────────────────────────────────────────────────────┐
-│     AI & ML FEATURE PLATFORM      │ │             FASTAPI + REACT OBSERVABILITY HUB                   │
-│  PyTorch LSTM Volatility Engine   │ │  Port 8000 (FastAPI API) · Port 3000 (React Vite Live Dev)      │
-│  XGBoost Microstructure Models    │ │  Real-Time Telemetry · Stack Trace Diagnostics · Error Resolve  │
-│  JupyterLab (ai-engine:8888)      │ │  Dedicated Schemas & Metrics per Medallion Layer                │
-└───────────────────────────────────┘ └─────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TD
+    subgraph Sources["External Market Data Sources"]
+        BV["Binance Vision Data Dumps<br/>(Historical Monthly Archives)"]
+        BWS["Binance Spot WebSocket API<br/>(BTCUSDT, ETHUSDT, SOLUSDT)"]
+    end
+
+    subgraph Ingestion["Ingestion Layer (Data Engineering)"]
+        CD["Cold Batch Downloader<br/>(data_engineering/ingestion/cold_path)"]
+        HWM["Hot WebSocket Multiplexer<br/>(data_engineering/ingestion/hot_path)"]
+        KB["Apache Kafka Broker<br/>(Topic: crypto.trades.v1)"]
+        SSS["Spark Structured Streaming<br/>(spark_bronze_stream.py)"]
+    end
+
+    subgraph Storage["Lakehouse Storage Engine (MinIO / S3 / GCS + Delta Lake)"]
+        BZ["Bronze Delta Table<br/>s3a://crypto-lakehouse/bronze/crypto_trades<br/>(874.2M+ Raw Records)"]
+        SV["Silver Delta Table<br/>s3a://crypto-lakehouse/silver/crypto_trades<br/>(73.6M+ Clean Curated Records)"]
+        DLQ["Quarantine Delta DLQ<br/>s3a://crypto-lakehouse/silver/quarantine_dlq<br/>(0 Rejects / 100% Quality Pass)"]
+        GD["Gold DuckDB / Delta Marts<br/>dev.duckdb / gold.duckdb<br/>(1m, 5m, 1h OHLCV & Feature Store)"]
+    end
+
+    subgraph Processing["Batch & Transformation Engines"]
+        SE["PySpark Batch Invariant Engine<br/>(data_engineering/batch/bronze_to_silver.py)"]
+        DBT["dbt-duckdb Transformation Engine<br/>(data_engineering/crypto_lakehouse_dbt_gold)"]
+    end
+
+    subgraph Orchestration["Workflow Orchestration (Apache Airflow)"]
+        AF["DAG: crypto_lakehouse_pipeline<br/>Sensor ➔ Silver Spark Batch ➔ Gold dbt ➔ AI Gate"]
+    end
+
+    subgraph Observability["Observability & Diagnostics Hub"]
+        PG["PostgreSQL Database<br/>Schema: observability<br/>(Pipeline Runs, Errors & Partitions)"]
+        FAP["FastAPI Backend Engine<br/>(Port 8000 /api/*)"]
+        RCT["React Vite Frontend<br/>(Port 3000 / 8000 Live Dev)"]
+    end
+
+    %% Ingestion Flows
+    BV -->|Direct HTTP Ingest & S3 Put| CD
+    CD -->|Append Partitioned Delta| BZ
+    BWS -->|Live WS Multiplexing| HWM
+    HWM -->|Kafka Producer| KB
+    KB -->|Continuous Micro-Batch| SSS
+    SSS -->|Streaming Delta Append| BZ
+
+    %% Medallion Flows
+    BZ -->|Read Raw Partitions| SE
+    SE -->|Clean / Valid Records| SV
+    SE -->|Breached Quality Invariants| DLQ
+    SE -.->|Run Status & Telemetry| PG
+
+    SV -->|dbt source scan| DBT
+    DLQ -->|dbt source scan| DBT
+    DBT -->|Materialize Marts & Candlesticks| GD
+
+    %% Orchestration Control
+    AF -.->|Schedules & Triggers| SE
+    AF -.->|Executes Models & Tests| DBT
+    AF -.->|Syncs Telemetry| PG
+
+    %% Observability Hub
+    GD -.->|Analytical Queries| FAP
+    PG -.->|Telemetry & Incident Queries| FAP
+    FAP -->|REST APIs & Auto-Refresh| RCT
 ```
 
 ---
@@ -75,7 +77,7 @@ A production-grade, end-to-end **Cryptocurrency Lakehouse and Machine Learning P
 
 ### 1. Bronze Layer (Raw Ingestion)
 - **Target Path:** `s3a://crypto-lakehouse/bronze/crypto_trades`
-- **Volume:** **874,204,144+ raw trade records** committed to MinIO S3.
+- **Volume:** **874,204,144 raw records** committed across 121,691 active Parquet files in Delta Lake.
 - **Contract:**
   | Column | Spark DataType | Description |
   | :--- | :--- | :--- |
@@ -83,13 +85,14 @@ A production-grade, end-to-end **Cryptocurrency Lakehouse and Machine Learning P
   | `raw_payload` | `StringType` | Untouched JSON payload containing `{s, t, p, q, T, m}` |
   | `source` | `StringType` | Origin tag (`binance_vision_cold` or `websocket_hot`) |
   | `ingested_at` | `TimestampType` | Ingestion arrival timestamp |
-  | `trade_date` | `StringType` | Physical partition key |
+  | `trade_date` | `StringType` | Physical partition key (`YYYY-MM-DD`) |
 
 ---
 
 ### 2. Silver Layer (Clean, Enriched & Deduplicated)
 - **ETL Script:** `data_engineering/batch/bronze_to_silver.py`
 - **Target Path:** `s3a://crypto-lakehouse/silver/crypto_trades`
+- **Volume:** **73,645,376+ clean records** across 152 active Parquet files.
 - **Core Transformations & Financial Invariants:**
   1. **Dual-Epoch Timestamp Normalization:** Historical cold loads record timestamps in microseconds (`16 digits`), while live WebSocket streams record milliseconds (`13 digits`). The Silver ETL dynamically converts both into proper UTC Timestamps.
   2. **Decimal Precision Guard:** Replaces floating-point math with exact `DecimalType(18, 8)` to prevent currency rounding errors.
@@ -97,14 +100,15 @@ A production-grade, end-to-end **Cryptocurrency Lakehouse and Machine Learning P
   4. **Financial Enrichments:**
      - `quote_volume = price * quantity` (`DecimalType(24, 8)`)
      - `taker_side = CASE WHEN is_buyer_maker THEN 'SELL' ELSE 'BUY' END`
-  5. **Daily Partitioning:** Physically clustered on `trade_date`.
+  5. **Incremental Partition Skipping:** Uses high-speed S3 prefix metadata scanning to instantly identify and skip partitions already processed in Silver.
 
 ---
 
 ### 3. Quarantine Dead-Letter Queue (DLQ)
 - **Script:** `data_engineering/Quarantine/crypto_trades_dlq.py`
-- **Target Path:** `s3a://crypto-lakehouse/quarantine/crypto_trades_dlq`
-- **Invariant Rules:**
+- **Target Path:** `s3a://crypto-lakehouse/silver/quarantine_dlq`
+- **Volume:** **0 rows** (100% data quality passing rate across historical archives).
+- **Enforced Invariant Rules:**
   - `MALFORMED_JSON`: Payload fails JSON parsing against Binance schema.
   - `MISSING_TRADE_ID`: `trade_id IS NULL`.
   - `MISSING_SYMBOL`: `symbol IS NULL OR symbol = ''`.
@@ -112,35 +116,60 @@ A production-grade, end-to-end **Cryptocurrency Lakehouse and Machine Learning P
   - `INVALID_QUANTITY`: `quantity IS NULL OR quantity <= 0`.
   - `MISSING_MAKER_FLAG`: `is_buyer_maker IS NULL`.
   - `INVALID_TIMESTAMP`: `trade_time IS NULL`.
-- Rejected records are hashed via `xxhash64` and quarantined without failing the primary pipeline.
+- Rejected records are hashed via `xxhash64` and quarantined with failure reasons without crashing batch execution.
 
 ---
 
 ### 4. Gold Layer (dbt Analytics Marts)
 - **Project Directory:** `data_engineering/crypto_lakehouse_dbt_gold/`
-- **Engine:** `dbt-duckdb` querying and writing Delta tables directly on MinIO S3.
-- **Analytics Models:**
-  - High-frequency 1-minute, 5-minute, and 1-hour OHLCV candlestick bars.
-  - Rolling Volume Weighted Average Price (VWAP) benchmarks.
-  - Buy vs. Sell volume ratios and taker pressure indicators.
+- **Engine:** `dbt-duckdb` querying and writing Delta tables directly on S3 / local DuckDB.
+- **Models & Current Row Counts:**
+  | Model | Materialization | Description | Current Rows |
+  | :--- | :--- | :--- | :--- |
+  | `fct_crypto_ohlcv_1m` | Table | 1-minute OHLCV candlestick time buckets | **1,710** |
+  | `fct_crypto_ohlcv_5m` | Table | 5-minute OHLCV candlestick time buckets | **345** |
+  | `fct_crypto_1h` | Table | 1-hour OHLCV candlestick time buckets | **31** |
+  | `fct_daily_market_summary` | Table | Daily macro market aggregates | **5** |
+  | `fct_ml_crypto_features_5m` | Table | Feature store (RSI, MACD, Bollinger Bands, Volatility) | **345** |
+  | `fct_qurantine_audit` | Table | Quarantine DLQ reconciliation & reject rate audit | **0** |
+- **Data Invariant Testing:** Includes automated dbt test suite (`tests/assert_ohlcv_invariants.sql`) ensuring $High \ge Low$, $High \ge Open$, $High \ge Close$, and $Volume \ge 0$.
 
 ---
 
-### 5. Full-Stack Observability Hub
-A unified control room built with **Python (FastAPI)** and **React (Vite, Tailwind CSS, Lucide Icons)**:
+### 5. Workflow Orchestration (Apache Airflow)
+- **DAG File:** `data_engineering/orchestration/dags/crypto_lakehouse_pipeline.py`
+- **Execution Pipeline:**
+  1. `detect_new_bronze_data`: Sensor inspecting PostgreSQL `observability.bronze_pipeline_runs` for newly arrived raw partitions.
+  2. `run_bronze_to_silver_batch`: Incremental PySpark job merging valid records into Silver and routing corrupt records to DLQ.
+  3. `run_gold_dbt_marts`: Runs `dbt run` and `dbt test` to rebuild candlestick marts and verify financial invariants.
+  4. `check_ai_training_threshold`: Conditional volume gate ($N \ge 50,000$ new trades) deciding whether to trigger continuous model retraining or skip to conserve compute.
 
-- **Dual Access Modes:**
-  - **React Vite Live Dev Server:** `http://localhost:3000` (features instant Hot Module Replacement).
-  - **FastAPI Production Server:** `http://localhost:8000/dashboard` (served directly by Python).
-- **Responsive Hamburger Navigation:**
-  - 🟠 **Bronze Layer (`#F59E0B` Amber):** Real-time ingestion counters, batch history, partition storage metrics.
-  - ⚪ **Silver Layer (`#94A3B8` Slate):** Clean vs. Quarantined metrics, 7 active DQ rules matrix, dual schema inspection.
-  - 🟡 **Gold Layer (`#FACC15` Gold):** Aggregation window states, VWAP metrics, candlestick schemas.
-  - 🟣 **AI Engine (`#A855F7` Purple):** PyTorch LSTM & XGBoost model telemetry, feature engineering manifest.
-  - 🟢 **Web App (`#10B981` Emerald):** Host disk space (100+ GB monitored), 8 Docker container health checks, API catalog.
-- **Diagnostics & Error Mitigation:**
-  - Full Python/Java stack trace viewer modal.
-  - One-click error resolution persistent in PostgreSQL (`observability.bronze_error_logs`).
+---
+
+### 6. Full-Stack Observability Hub
+A unified control room built with **FastAPI** and **React (Vite, Tailwind CSS, Lucide Icons)**:
+
+- **React Vite Live Dev Server:** `http://localhost:3000` (instant HMR).
+- **FastAPI Production Server:** `http://localhost:8000/dashboard` (served directly by Python).
+- **Theme-Coded Layer Views:**
+  - 🟠 **Bronze (`#F59E0B`):** Real-time ingestion counters, batch history, partition storage metrics.
+  - ⚪ **Silver (`#94A3B8`):** Clean vs. Quarantined metrics, 7 active DQ rules matrix, dual schema inspection.
+  - 🟡 **Gold (`#FACC15`):** Candlestick time aggregations, VWAP metrics, feature store status.
+  - 🟣 **AI Engine (`#A855F7`):** Feature store inspection and model architecture specifications.
+  - 🟢 **Web App (`#10B981`):** Container health checks, disk space, and REST API catalog.
+
+---
+
+## ☁️ Running in Cloud Environments (AWS / GCP)
+
+The entire pipeline is architected to run seamlessly in production cloud environments. For full cloud architecture mappings, IAM configurations, and deployment scripts, refer to the **[Cloud Deployment Guide](file:///c:/Users/ayush/Git%20Repo/Archived/Crypto-data-engineering/docs/cloud_deployment_guide.md)**.
+
+### Service Mapping Summary:
+- **Object Storage:** Amazon S3 / Google Cloud Storage (GCS) replaces local MinIO.
+- **Spark Execution:** AWS EMR Serverless / AWS Glue or GCP Dataproc Serverless replaces local Docker Spark.
+- **Airflow:** Amazon MWAA or GCP Cloud Composer 3 hosts `crypto_lakehouse_pipeline.py`.
+- **Database:** Amazon RDS PostgreSQL or GCP Cloud SQL replaces local PostgreSQL container.
+- **Streaming Buffer:** Amazon MSK or Managed Kafka replaces local Kafka container.
 
 ---
 
@@ -148,23 +177,25 @@ A unified control room built with **Python (FastAPI)** and **React (Vite, Tailwi
 
 ```text
 Crypto-data-engineering/
-├── README.md                                    # Comprehensive system documentation
+├── README.md                                    # System architecture & operations manual
 ├── .env                                         # Local environment secrets & S3 credentials
-├── .gitignore                                   # Global Git ignore rules
+├── .gitignore                                   # Multi-cloud & data-safe Git ignore rules
 │
 ├── data_engineering/                            # Core Data Engineering codebase
 │   ├── config/
-│   │   ├── base_settings.py                     # Pydantic environment configuration
+│   │   ├── base_settings.py                     # Pydantic configuration & S3 settings
 │   │   └── spark_session.py                     # SparkSession builder with Delta & S3A configs
 │   ├── batch/
 │   │   ├── bronze_to_silver.py                  # PySpark Bronze -> Silver & Quarantine ETL
+│   │   ├── run_gold_dbt.py                      # Gold dbt build, test & DuckDB sync script
 │   │   └── schemas/
 │   │       └── silver_schemas.py                # StructType schemas for Silver & DLQ tables
 │   ├── crypto_lakehouse_dbt_gold/               # dbt project for Gold analytics marts
-│   │   ├── dbt_project.yml                      # dbt project configuration
-│   │   └── models/                              # Staging and marts SQL models
+│   │   ├── dbt_project.yml                      # dbt project settings
+│   │   ├── models/                              # Staging & Gold mart SQL models
+│   │   └── tests/                               # Financial invariant test suites
 │   ├── ingestion/
-│   │   ├── cold_path/                           # Binance Vision historical batch downloader & loader
+│   │   ├── cold_path/                           # Binance Vision historical batch downloader
 │   │   └── hot_path/                            # Binance real-time WebSocket multiplexer -> Kafka
 │   ├── streaming/
 │   │   └── jobs/
@@ -173,6 +204,9 @@ Crypto-data-engineering/
 │   │   ├── db_logger.py                         # PostgreSQL observability & run telemetry logger
 │   │   ├── init_observability_schema.sql        # Observability schema DDL for PostgreSQL
 │   │   └── sync_lakehouse_telemetry.py          # Delta partition metadata sync utility
+│   ├── orchestration/
+│   │   └── dags/
+│   │       └── crypto_lakehouse_pipeline.py     # End-to-end Airflow orchestrator DAG
 │   └── Quarantine/
 │       └── crypto_trades_dlq.py                 # Delta Lake Quarantine inspection & audit script
 │
@@ -180,109 +214,62 @@ Crypto-data-engineering/
 │   ├── backend/
 │   │   └── app/
 │   │       ├── main.py                          # FastAPI server & static distribution mount
-│   │       └── routers/
-│   │           ├── bronze_reporting.py          # Bronze REST endpoints & error resolution
-│   │           ├── silver_reporting.py          # Silver & Quarantine telemetry endpoints
-│   │           └── lakehouse_overview.py        # System health & architectural endpoints
+│   │       └── routers/                         # Bronze, Silver, Gold, and Lakehouse API routers
 │   └── frontend/                                # React 18 + Vite + Tailwind CSS dashboard
-│       ├── package.json                         # Frontend dependencies (lucide-react, etc.)
-│       ├── vite.config.js                       # Proxy configuration to FastAPI backend
-│       └── src/
-│           ├── App.jsx                          # Main React dashboard controller & polling state
-│           └── components/
-│               ├── Header.jsx                   # Live status pill & countdown auto-refresh
-│               ├── Sidebar.jsx                  # Hamburger drawer & Medallion accordions
-│               ├── BronzeView.jsx               # Bronze ingestion KPIs & execution table
-│               ├── SilverView.jsx               # Silver telemetry, DQ matrix & schema tabs
-│               ├── GoldView.jsx                 # Candlestick aggregations & VWAP indicators
-│               ├── AiView.jsx                   # Model specifications & feature store
-│               ├── WebAppView.jsx               # Container health & REST route catalog
-│               └── ErrorModal.jsx               # Stack trace diagnostics modal
 │
-├── ai_engine/                                   # AI Microstructure & Predictive Modeling
-│   └── models/                                  # PyTorch LSTM & XGBoost model weights
+├── ai_engine/                                   # AI & ML Modeling Platform (Next Phase)
+│   ├── features/                                # Feature engineering pipelines
+│   ├── models/                                  # PyTorch & XGBoost model checkpoints
+│   ├── notebooks/                               # Exploratory data analysis & prototyping
+│   └── training/                                # Model training and evaluation scripts
+│
+├── docs/                                        # Comprehensive technical documentation
+│   ├── README.md                                # Documentation index & quick links
+│   ├── cloud_deployment_guide.md                # AWS & GCP cloud deployment guide
+│   ├── architecture.md                          # Infrastructure design & Docker topology
+│   ├── data_flow_diagram.md                     # Level 0, 1 & 2 Data Flow Diagrams
+│   ├── medallion_pipeline_flow.md               # Sequence & State Machine diagrams
+│   └── er_diagram.md                            # Complete Relational ER diagram
 │
 └── infra/local/                                 # Containerized local infrastructure
     ├── docker-compose.yml                       # Docker Compose topology (8 services)
-    └── dockerfiles/
-        ├── Dockerfile.de                        # PySpark, Delta, dbt-duckdb workspace
-        ├── Dockerfile.web                       # FastAPI & Node.js 20 web environment
-        └── Dockerfile.ai                        # JupyterLab & PyTorch environment
+    └── dockerfiles/                             # Dockerfiles for DE, Web, and AI services
 ```
 
 ---
 
-## 🚀 Getting Started
+## 🚀 Getting Started (Local Development)
 
-### 1. Prerequisites
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (with Linux Containers enabled)
-- Python 3.11+
-- Node.js 20+ & npm
-
-### 2. Start the Lakehouse Infrastructure
-Spin up the local Docker network and all 8 dependent services (MinIO S3, Kafka, PostgreSQL, Airflow, AI Engine, Web App):
-
+### 1. Start Infrastructure Stack
 ```bash
 docker compose --env-file infra/local/.env -f infra/local/docker-compose.yml up -d
 ```
 
-### 3. Initialize PostgreSQL Observability Schema
-Apply the observability tables to track pipeline executions and error incidents:
-
-```powershell
-Get-Content "data_engineering/monitoring/init_observability_schema.sql" -Raw | docker exec -i postgres-airflow psql -U airflow -d airflow
-```
-
-### 4. Execute the Silver Layer ETL
-Transform raw Bronze trades into pristine Silver records and route invalid rows to the DLQ:
-
+### 2. Run the Silver Layer ETL
 ```bash
 # Inside de-workspace container:
 python /workspace/data_engineering/batch/bronze_to_silver.py
-
-# Or process a specific daily partition:
-python /workspace/data_engineering/batch/bronze_to_silver.py --date 2024-11-01
 ```
 
-### 5. Inspect the Quarantine Dead-Letter Queue
-Inspect any corrupt records flagged during Silver processing:
-
+### 3. Run the Gold dbt Marts
 ```bash
-python /workspace/data_engineering/Quarantine/crypto_trades_dlq.py
+python /workspace/data_engineering/batch/run_gold_dbt.py
 ```
 
-### 6. Launch the Observability Dashboard
-- **React Vite Development Server:**
-  ```powershell
-  cd web_app/frontend
-  npm run dev
-  # Accessible at: http://localhost:3000
-  ```
-- **FastAPI Production Server:**
-  ```powershell
-  # Accessible at: http://localhost:8000/dashboard
-  ```
-
----
-
-## 🛡️ Data Quality & Reliability Guarantees
-
-| Invariant | Mechanism | Impact |
-| :--- | :--- | :--- |
-| **Financial Accuracy** | `DecimalType(18, 8)` | Prevents IEEE-754 floating-point inaccuracies during multi-million trade aggregations. |
-| **Idempotent Commits** | Delta Lake `MERGE INTO` | Allows rerunning batch dates without duplicating records. |
-| **Microsecond Robustness** | Timestamp dynamic scaling | Seamlessly bridges historical batch archives (µs) and WebSocket streams (ms). |
-| **Fault Isolation** | Dead-Letter Queue (DLQ) | Bad data is quarantined into a dedicated Delta table rather than aborting high-throughput processing. |
-| **Auditable Lineage** | PostgreSQL Observability | Every run, row count, byte volume, and traceback is permanently recorded for compliance. |
+### 4. Access the Interfaces
+- **Observability Dashboard (React):** `http://localhost:3000`
+- **API Documentation (FastAPI):** `http://localhost:8000/docs`
+- **Airflow Orchestrator:** `http://localhost:8080` (airflow / airflow)
+- **MinIO S3 Console:** `http://localhost:9001` (minioadmin / minioadminpassword)
 
 ---
 
 ## 📈 Roadmap
 
-- [x] **Bronze Ingestion:** Cold historical batch downloaders + live WebSocket streaming into Delta Lake.
-- [x] **Silver Transformation:** Clean deduplication, Decimal casting, financial enrichments, and DLQ routing.
-- [x] **Observability Hub:** Full-stack FastAPI + React dashboard with layer themes and stack trace inspection.
-- [ ] **Gold Layer (dbt):** 1m/5m/1h OHLCV candlesticks, VWAP metrics, and test suites.
-- [ ] **Orchestration (Airflow):** Automated scheduled DAGs with end-to-end Medallion dependencies.
-- [ ] **AI Predictions:** PyTorch LSTM microstructure forecasting trained directly from Gold tables.
-- [ ] **Cloud Deployment:** Migration of containers to AWS (EKS / ECS, S3, MSK, RDS).
+- [x] **Bronze Ingestion:** Cold historical batch downloaders + live WebSocket streaming into Delta Lake (874.2M+ rows).
+- [x] **Silver Transformation:** Clean deduplication, Decimal(18,8) casting, financial enrichments, and DLQ routing (73.6M+ rows).
+- [x] **Gold Layer (dbt):** 1m/5m/1h OHLCV candlesticks, rolling VWAP, feature marts, and financial invariant testing.
+- [x] **Orchestration (Airflow):** End-to-end Medallion DAG with sensor, batch ETL, dbt marts, and conditional training gate.
+- [x] **Observability Hub:** Full-stack FastAPI + React dashboard with layer themes, stack traces, and partition telemetry.
+- [x] **Cloud Architecture:** Multi-cloud deployment guide for AWS (S3, EMR, MWAA) and GCP (GCS, Dataproc, Composer).
+- [ ] **AI/ML Engine (Next Phase):** Feature matrix generation from `fct_ml_crypto_features_5m`, PyTorch LSTM volatility model, XGBoost trade direction forecasting, and zero-downtime model swap.

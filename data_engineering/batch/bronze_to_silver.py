@@ -199,7 +199,7 @@ def upsert_to_quarantine(spark: SparkSession, quarantine_df: DataFrame, quaranti
     )
 
 
-def run_bronze_to_silver(target_date: str | None = None):
+def run_bronze_to_silver(target_date: str | None = None, force: bool = False):
     """Main orchestration for Bronze to Silver & Quarantine ETL."""
     run_id = f"silver_batch_{target_date or 'all'}"
     if HAS_DB_LOGGER:
@@ -223,7 +223,6 @@ def run_bronze_to_silver(target_date: str | None = None):
 
     try:
         bronze_df = spark.read.format("delta").load(bronze_path)
-        batches = []
 
         if target_date:
             partitions = [target_date]
@@ -252,8 +251,39 @@ def run_bronze_to_silver(target_date: str | None = None):
                         if d.startswith(("19", "20")):
                             discovered_dates.append(d)
 
-            partitions = sorted(set(discovered_dates))
-            logger.info(f"Discovered {len(partitions)} valid daily Bronze partition(s) to process.")
+            if force:
+                partitions = sorted(set(discovered_dates))
+                logger.info(f"Force mode enabled: processing all {len(partitions)} valid Bronze partition(s).")
+            else:
+                silver_pages = paginator.paginate(
+                    Bucket=settings.s3_bucket,
+                    Prefix="silver/crypto_trades/",
+                    Delimiter="/"
+                )
+                existing_silver_dates = set()
+                for p in silver_pages:
+                    for cp in p.get("CommonPrefixes", []):
+                        prefix = cp["Prefix"]
+                        if "trade_date=" in prefix:
+                            existing_silver_dates.add(prefix.split("trade_date=")[-1].rstrip("/"))
+
+                unprocessed_dates = [d for d in discovered_dates if d not in existing_silver_dates]
+                logger.info(
+                    f"Discovered {len(discovered_dates)} Bronze partitions ({len(existing_silver_dates)} already in Silver). "
+                    f"Unprocessed partitions to execute: {len(unprocessed_dates)}"
+                )
+                partitions = sorted(set(unprocessed_dates))
+
+        if not partitions:
+            logger.info("All Bronze partitions are already up to date in Silver Lakehouse. Pipeline completed.")
+            if HAS_DB_LOGGER:
+                finish_pipeline_run(
+                    run_id=run_id,
+                    status="SUCCESS",
+                    records_ingested=0,
+                    bytes_processed=0
+                )
+            return
 
         for idx, p_date in enumerate(partitions, 1):
             logger.info(f"[{idx}/{len(partitions)}] Processing partition trade_date={p_date}...")
@@ -304,5 +334,6 @@ def run_bronze_to_silver(target_date: str | None = None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Bronze to Silver & Quarantine ETL")
     parser.add_argument("--date", type=str, default=None, help="Optional YYYY-MM-DD partition")
+    parser.add_argument("--force", action="store_true", help="Reprocess all partitions even if already in Silver")
     args = parser.parse_args()
-    run_bronze_to_silver(target_date=args.date)
+    run_bronze_to_silver(target_date=args.date, force=args.force)
