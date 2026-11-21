@@ -1,0 +1,70 @@
+# ==============================================================================
+# AI / ML Microstructure Engine Model Configurations & Continuous Training
+# ==============================================================================
+
+models:
+  # ----------------------------------------------------------------------------
+  # 1. Bi-LSTM with Temporal Attention (Realized Volatility & Risk Bounds)
+  # ----------------------------------------------------------------------------
+  lstm_volatility:
+    model_type: "BiLSTM_Attention"
+    sequence_length: 60           # 60 x 5-minute bars = 5 hours lookback
+    input_features:
+      - "open"
+      - "high"
+      - "low"
+      - "close"
+      - "volume"
+      - "rolling_vwap"
+      - "rsi_14"
+      - "macd"
+      - "macd_signal"
+      - "bb_upper"
+      - "bb_lower"
+      - "realized_volatility"
+      - "taker_buy_ratio"
+    target_feature: "next_bar_realized_volatility"
+    architecture:
+      hidden_dim: 128
+      num_layers: 2
+      bidirectional: true
+      dropout: 0.2
+      attention_heads: 4
+    training:
+      batch_size: 64
+      epochs: 50
+      learning_rate: 0.001
+      weight_decay: 0.0001
+      early_stopping_patience: 7
+      loss_function: "AsymmetricLoss"  # Penalizes underestimating volatility more than overestimating
+
+  # ----------------------------------------------------------------------------
+  # 2. XGBoost Microstructure Classifier (Trade Direction & Flow Toxicity)
+  # ----------------------------------------------------------------------------
+  xgboost_direction:
+    model_type: "XGBoostClassifier"
+    target_feature: "price_direction"  # 0 = Down, 1 = Neutral, 2 = Up
+    params:
+      n_estimators: 300
+      max_depth: 6
+      learning_rate: 0.03
+      subsample: 0.8
+      colsample_bytree: 0.8
+      objective: "multi:softprob"
+      num_class: 3
+      eval_metric: "mlogloss"
+      tree_method: "hist"
+
+# ------------------------------------------------------------------------------
+# Continuous Training (CT) & Champion-Challenger Model Gating
+# ------------------------------------------------------------------------------
+continuous_training:
+  trigger: "Airflow_DAG_Event"
+  min_new_feature_bars: 100
+  holdout_validation_split: 0.20
+  gating_invariants:
+    # Challenger must satisfy all conditions before zero-downtime hot swap:
+    min_directional_accuracy: 0.5400   # Must beat random walk with statistical edge
+    max_volatility_rmse: 0.0250        # Max allowable volatility prediction error
+    min_backtest_sharpe: 1.20          # Risk-adjusted return threshold
+    sharpe_delta_over_champion: 0.05   # Must outperform active model by >= 5%
