@@ -32,8 +32,16 @@ flowchart TD
         DBT["dbt-duckdb Transformation Engine<br/>(data_engineering/crypto_lakehouse_dbt_gold)"]
     end
 
+    subgraph AIEngine["Continuous AI/ML & Deep Learning Engine (ai_engine)"]
+        FL["Gold Feature Loader & Temporal Encoders<br/>(ai_engine/features)"]
+        LSTM["Bi-LSTM Volatility Predictor + Temporal Attention<br/>(Asymmetric Loss alpha=1.5)"]
+        XGB["XGBoost Microstructure Direction Classifier<br/>(Multi-Class Trade Direction)"]
+        REG["Model Registry & Champion Gating<br/>(Sharpe Ratio Delta Rule >= +0.05)"]
+        INF["CryptoPredictor Fast Inference<br/>(In-Memory Zero-Downtime Hot-Reload)"]
+    end
+
     subgraph Orchestration["Workflow Orchestration (Apache Airflow)"]
-        AF["DAG: crypto_lakehouse_pipeline<br/>Sensor ➔ Silver Spark Batch ➔ Gold dbt ➔ AI Gate"]
+        AF["DAG: crypto_lakehouse_pipeline<br/>Sensor ➔ Silver Spark Batch ➔ Gold dbt ➔ Retrain AI Gate"]
     end
 
     subgraph Observability["Observability & Diagnostics Hub"]
@@ -60,14 +68,24 @@ flowchart TD
     DLQ -->|dbt source scan| DBT
     DBT -->|Materialize Marts & Candlesticks| GD
 
+    %% AI / ML Flows
+    GD -->|Load 5m Microstructure Features| FL
+    FL -->|Sequence Windows & Rolling Scalers| LSTM
+    FL -->|Feature Matrix| XGB
+    LSTM & XGB -->|Backtest Sharpe & Accuracy| REG
+    REG -->|Hot-Promote Champion Weights| INF
+
     %% Orchestration Control
     AF -.->|Schedules & Triggers| SE
     AF -.->|Executes Models & Tests| DBT
+    AF -.->|Triggers Retraining If Threshold Met| LSTM
+    AF -.->|Promotes Challenger Model| REG
     AF -.->|Syncs Telemetry| PG
 
     %% Observability Hub
     GD -.->|Analytical Queries| FAP
     PG -.->|Telemetry & Incident Queries| FAP
+    INF -.->|Live Inferences & Model Status| FAP
     FAP -->|REST APIs & Auto-Refresh| RCT
 ```
 
@@ -92,7 +110,7 @@ flowchart TD
 ### 2. Silver Layer (Clean, Enriched & Deduplicated)
 - **ETL Script:** `data_engineering/batch/bronze_to_silver.py`
 - **Target Path:** `s3a://crypto-lakehouse/silver/crypto_trades`
-- **Volume:** **73,645,376+ clean records** across 152 active Parquet files.
+- **Volume:** **94,434,426 clean records** across 175 active Parquet files.
 - **Core Transformations & Financial Invariants:**
   1. **Dual-Epoch Timestamp Normalization:** Historical cold loads record timestamps in microseconds (`16 digits`), while live WebSocket streams record milliseconds (`13 digits`). The Silver ETL dynamically converts both into proper UTC Timestamps.
   2. **Decimal Precision Guard:** Replaces floating-point math with exact `DecimalType(18, 8)` to prevent currency rounding errors.
@@ -123,16 +141,16 @@ flowchart TD
 ### 4. Gold Layer (dbt Analytics Marts)
 - **Project Directory:** `data_engineering/crypto_lakehouse_dbt_gold/`
 - **Engine:** `dbt-duckdb` querying and writing Delta tables directly on S3 / local DuckDB.
-- **Models & Current Row Counts:**
+- **Models & Current Row Counts (Entire Silver Layer):**
   | Model | Materialization | Description | Current Rows |
   | :--- | :--- | :--- | :--- |
-  | `fct_crypto_ohlcv_1m` | Table | 1-minute OHLCV candlestick time buckets | **1,710** |
-  | `fct_crypto_ohlcv_5m` | Table | 5-minute OHLCV candlestick time buckets | **345** |
-  | `fct_crypto_1h` | Table | 1-hour OHLCV candlestick time buckets | **31** |
-  | `fct_daily_market_summary` | Table | Daily macro market aggregates | **5** |
-  | `fct_ml_crypto_features_5m` | Table | Feature store (RSI, MACD, Bollinger Bands, Volatility) | **345** |
+  | `fct_crypto_ohlcv_1m` | Table | 1-minute OHLCV candlestick time buckets | **194,670** |
+  | `fct_crypto_ohlcv_5m` | Table | 5-minute OHLCV candlestick time buckets | **38,937** |
+  | `fct_crypto_1h` | Table | 1-hour OHLCV candlestick time buckets | **3,247** |
+  | `fct_daily_market_summary` | Table | Daily macro market aggregates | **139** |
+  | `fct_ml_crypto_features_5m` | Table | Feature store (RSI, MACD, Bollinger Bands, Volatility) | **38,937** |
   | `fct_qurantine_audit` | Table | Quarantine DLQ reconciliation & reject rate audit | **0** |
-- **Data Invariant Testing:** Includes automated dbt test suite (`tests/assert_ohlcv_invariants.sql`) ensuring $High \ge Low$, $High \ge Open$, $High \ge Close$, and $Volume \ge 0$.
+- **Data Invariant Testing:** Includes automated dbt test suite (`tests/assert_ohlcv_invariants.sql`) ensuring $High \ge Low$, $High \ge Open$, $High \ge Close$, and $Volume \ge 0$ (100% PASS).
 
 ---
 
@@ -143,10 +161,33 @@ flowchart TD
   2. `run_bronze_to_silver_batch`: Incremental PySpark job merging valid records into Silver and routing corrupt records to DLQ.
   3. `run_gold_dbt_marts`: Runs `dbt run` and `dbt test` to rebuild candlestick marts and verify financial invariants.
   4. `check_ai_training_threshold`: Conditional volume gate ($N \ge 50,000$ new trades) deciding whether to trigger continuous model retraining or skip to conserve compute.
+  5. `train_candidate_model`: Retrains deep Bi-LSTM and XGBoost models on latest feature mart snapshots inside the `ai-engine` container.
+  6. `evaluate_and_swap_model`: Runs champion-vs-challenger evaluation and hot-promotes superior models.
 
 ---
 
-### 6. Full-Stack Observability Hub
+### 6. Continuous AI/ML & Deep Learning Platform (`ai_engine`)
+A high-frequency quantitative microstructure modeling and continuous retraining (CT) system:
+
+- **Feature Store & Sliding Windows:**
+  - Loads 12 microstructure features (`open, high, low, close, volume, log_return_5m, log_return_15m, vwap_spread_bps, buy_ratio, high_low_spread_bps, sma_1h, rolling_volatility_1h`) plus cyclical temporal encodings (`sin_time, cos_time, sin_day, cos_day`) from `fct_ml_crypto_features_5m`.
+  - PyTorch `CryptoTimeSeriesDataset` slices sequence lookback windows ($60 \times 5\text{m} = 5\text{ hours}$) with zero lookahead bias via rolling Z-score normalizers.
+- **Deep Bi-LSTM Volatility Predictor:**
+  - 2-Layer Bidirectional LSTM with Multi-Head Temporal Attention focusing on recent volatility regime changes.
+  - Penalized via `AsymmetricVolatilityLoss` ($\alpha = 1.5$) which scales underprediction error by $\alpha$ to protect quantitative risk engines from catastrophic unexpected drawdowns.
+- **XGBoost Direction Classifier:**
+  - Histogram-accelerated gradient boosted trees predicting next-interval price returns (`0: Down`, `1: Neutral`, `2: Up`).
+- **Champion vs. Challenger Gating:**
+  - Automated quantitative registry ([ai_engine/training/checkpoint_manager.py](file:///c:/Users/ayush/Git%20Repo/Archived/Crypto-data-engineering/ai_engine/training/checkpoint_manager.py)) evaluating candidate models against the active Champion.
+  - Requires $\ge +0.05$ annualized Sharpe Ratio improvement over the current Champion before checkpoint promotion.
+- **Zero-Downtime Serving & Hot-Swapping:**
+  - `CryptoPredictor` continuously monitors [model_manifest.json](file:///c:/Users/ayush/Git%20Repo/Archived/Crypto-data-engineering/ai_engine/registry/model_manifest.json) and dynamically swaps model weights in RAM without server restarts.
+- **Automated Test Suite:**
+  - 17 unit and integration tests passing (`tests/unit` & `tests/integration`) covering scalers, attention layers, asymmetric loss, backtesters, gating rules, and end-to-end retraining.
+
+---
+
+### 7. Full-Stack Observability Hub
 A unified control room built with **FastAPI** and **React (Vite, Tailwind CSS, Lucide Icons)**:
 
 - **React Vite Live Dev Server:** `http://localhost:3000` (instant HMR).
@@ -217,11 +258,18 @@ Crypto-data-engineering/
 │   │       └── routers/                         # Bronze, Silver, Gold, and Lakehouse API routers
 │   └── frontend/                                # React 18 + Vite + Tailwind CSS dashboard
 │
-├── ai_engine/                                   # AI & ML Modeling Platform (Next Phase)
-│   ├── features/                                # Feature engineering pipelines
-│   ├── models/                                  # PyTorch & XGBoost model checkpoints
-│   ├── notebooks/                               # Exploratory data analysis & prototyping
-│   └── training/                                # Model training and evaluation scripts
+├── ai_engine/                                   # Continuous AI/ML & Deep Learning Platform
+│   ├── config/                                  # Pydantic AI settings & model hyperparameters
+│   ├── features/                                # Gold feature loader, rolling normalizers & datasets
+│   ├── models/                                  # PyTorch Bi-LSTM with Attention & XGBoost models
+│   ├── evaluation/                              # Sharpe ratio backtester & regression metrics
+│   ├── training/                                # Continuous training loops & checkpoint gating
+│   ├── inference/                               # Predictor with zero-downtime hot-swap & FastAPI router
+│   └── registry/                                # model_manifest.json & versioned checkpoints
+│
+├── tests/                                       # AI & Data Engineering Automated Test Suite
+│   ├── unit/                                    # Feature scalers, models, loss & gating unit tests
+│   └── integration/                             # End-to-end continuous training & hot-swap tests
 │
 ├── docs/                                        # Comprehensive technical documentation
 │   ├── README.md                                # Documentation index & quick links
@@ -272,4 +320,4 @@ python /workspace/data_engineering/batch/run_gold_dbt.py
 - [x] **Orchestration (Airflow):** End-to-end Medallion DAG with sensor, batch ETL, dbt marts, and conditional training gate.
 - [x] **Observability Hub:** Full-stack FastAPI + React dashboard with layer themes, stack traces, and partition telemetry.
 - [x] **Cloud Architecture:** Multi-cloud deployment guide for AWS (S3, EMR, MWAA) and GCP (GCS, Dataproc, Composer).
-- [ ] **AI/ML Engine (Next Phase):** Feature matrix generation from `fct_ml_crypto_features_5m`, PyTorch LSTM volatility model, XGBoost trade direction forecasting, and zero-downtime model swap.
+- [x] **AI/ML Engine:** Feature matrix generation from `fct_ml_crypto_features_5m`, PyTorch Bi-LSTM volatility model with temporal attention, XGBoost directional classifier, Champion/Challenger gating, and zero-downtime hot-reloading.

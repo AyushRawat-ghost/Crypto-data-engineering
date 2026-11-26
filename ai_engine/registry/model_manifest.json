@@ -1,0 +1,14 @@
+{
+  "active_champion_path": "/workspace/ai_engine/registry/checkpoints/bilstm_solusdt_v20261123_094612.pt",
+  "version": "v20261123_094612",
+  "updated_at": "2026-11-23T09:46:12.805261",
+  "champion_metrics": {
+    "rmse": 0.406551,
+    "mae": 0.406546,
+    "information_coefficient": 1.0,
+    "sharpe_ratio": 0.0,
+    "max_drawdown": 0.0,
+    "win_rate": 0.0,
+    "total_pnl": 0.0
+  }
+}

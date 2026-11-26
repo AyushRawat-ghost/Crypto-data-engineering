@@ -14,7 +14,16 @@ RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/wh
     pandas \
     scikit-learn \
     deltalake \
-    jupyterlab
+    duckdb \
+    xgboost \
+    pydantic \
+    pydantic-settings \
+    pyyaml \
+    pytest \
+    fastapi \
+    uvicorn \
+    jupyterlab \
+    mlflow
 
 EXPOSE 8888
 

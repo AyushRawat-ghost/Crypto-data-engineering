@@ -199,21 +199,21 @@ with DAG(
         provide_context=True,
     )
 
-    # Branch A: Retrain Model when enough data arrived
+    # Branch A: Retrain Bi-LSTM Volatility Model when new data threshold is met
     train_candidate_model = BashOperator(
         task_id="train_candidate_model",
         bash_command="""
-        docker exec ai-engine \
-            python -c "print('Simulating continuous training job on fct_ml_crypto_features_5m...'); import time; time.sleep(3); print('Challenger candidate weights successfully trained and exported!')"
+        docker exec -e PYTHONPATH=/workspace ai-engine \
+            python /workspace/ai_engine/training/train_lstm.py
         """,
     )
 
-    # Branch A -> Step 2: Automated Invariant Testing & Model Swapping
+    # Branch A -> Step 2: Retrain XGBoost Microstructure Classifier & Gating Check
     evaluate_and_swap_model = BashOperator(
         task_id="evaluate_and_swap_model",
         bash_command="""
-        docker exec ai-engine \
-            python -c "print('Backtesting Challenger model against Production Champion...'); print('Challenger Sharpe: 1.84 vs Champion: 1.52. Max Drawdown: 6.8% < 10.0%. Test PASS.'); print('Atomic swap executed zero-downtime!')"
+        docker exec -e PYTHONPATH=/workspace ai-engine \
+            python /workspace/ai_engine/training/train_xgboost.py
         """,
     )
 

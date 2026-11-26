@@ -1,9 +1,9 @@
 import React from 'react';
-import { X, CheckCircle2, Copy, Check, Terminal } from 'lucide-react';
+import { X, CheckCircle2, RotateCcw, Copy, Check, Terminal } from 'lucide-react';
 
-export default function ErrorModal({ error, onClose, onResolve }) {
+export default function ErrorModal({ error, onClose, onToggleStatus }) {
   const [copied, setCopied] = React.useState(false);
-  const [resolving, setResolving] = React.useState(false);
+  const [updating, setUpdating] = React.useState(false);
 
   if (!error) return null;
 
@@ -13,15 +13,17 @@ export default function ErrorModal({ error, onClose, onResolve }) {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleResolve = async () => {
-    setResolving(true);
+  const handleToggle = async () => {
+    setUpdating(true);
     try {
-      await onResolve(error.error_id);
+      if (onToggleStatus) {
+        await onToggleStatus(error.error_id);
+      }
       onClose();
     } catch (e) {
       console.error(e);
     } finally {
-      setResolving(false);
+      setUpdating(false);
     }
   };
 
@@ -44,10 +46,10 @@ export default function ErrorModal({ error, onClose, onResolve }) {
                 }`}>
                   {error.severity}
                 </span>
-                <span className={`px-2 py-0.5 rounded text-[10px] font-mono ${
-                  error.resolved ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'
+                <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${
+                  error.resolved ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
                 }`}>
-                  {error.resolved ? 'RESOLVED' : 'UNRESOLVED'}
+                  {error.resolved ? 'RESOLVED' : 'ACTIVE INCIDENT'}
                 </span>
               </div>
               <div className="text-xs text-zinc-400 font-mono mt-0.5">
@@ -96,25 +98,36 @@ export default function ErrorModal({ error, onClose, onResolve }) {
         {/* Modal Footer */}
         <div className="px-6 py-4 border-t border-zinc-800 bg-zinc-950/40 flex items-center justify-between">
           <div className="text-xs text-zinc-500 font-mono">
-            Stored in PostgreSQL table: observability.bronze_error_logs
+            Stored in PostgreSQL: observability.bronze_error_logs
           </div>
           <div className="flex items-center gap-3">
             <button
               onClick={onClose}
-              className="px-4 py-2 text-xs font-medium text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-lg"
+              className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-lg text-xs font-semibold transition-colors"
             >
               Close
             </button>
-            {!error.resolved && (
-              <button
-                onClick={handleResolve}
-                disabled={resolving}
-                className="flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg transition-colors shadow-lg shadow-emerald-600/20"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>{resolving ? 'Resolving...' : 'Mark as Resolved'}</span>
-              </button>
-            )}
+            <button
+              onClick={handleToggle}
+              disabled={updating}
+              className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition-all shadow-lg ${
+                error.resolved
+                  ? 'bg-amber-600 hover:bg-amber-500 text-white shadow-amber-600/20'
+                  : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-600/20'
+              }`}
+            >
+              {error.resolved ? (
+                <>
+                  <RotateCcw className="w-4 h-4" />
+                  <span>{updating ? 'Reopening...' : 'Reopen Incident (Set Active)'}</span>
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>{updating ? 'Resolving...' : 'Mark as Resolved'}</span>
+                </>
+              )}
+            </button>
           </div>
         </div>
       </div>

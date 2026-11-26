@@ -5,6 +5,11 @@
 WITH raw_silver AS (
     SELECT *
     FROM {{ source('silver_lakehouse', 'crypto_trades') }}
+    {% if var('trade_date', none) %}
+    WHERE trade_date = '{{ var("trade_date") }}'
+    {% elif var('start_date', none) %}
+    WHERE trade_date >= '{{ var("start_date") }}'
+    {% endif %}
 )
 
 SELECT

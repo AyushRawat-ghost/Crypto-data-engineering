@@ -1,0 +1,118 @@
+version: 2
+
+models:
+  - name: fct_crypto_ohlcv_1m
+    description: "1-minute aggregated OHLCV candlestick bars and volume indicators."
+    columns:
+      - name: symbol
+        tests:
+          - not_null
+      - name: bucket_time
+        tests:
+          - not_null
+      - name: open
+        tests:
+          - not_null
+      - name: high
+        tests:
+          - not_null
+      - name: low
+        tests:
+          - not_null
+      - name: close
+        tests:
+          - not_null
+      - name: volume
+        tests:
+          - not_null
+      - name: trade_count
+        tests:
+          - not_null
+
+  - name: fct_crypto_ohlcv_5m
+    description: "5-minute aggregated OHLCV candlestick bars used for AI feature engineering and trading signals."
+    columns:
+      - name: symbol
+        tests:
+          - not_null
+      - name: bucket_time
+        tests:
+          - not_null
+      - name: open
+        tests:
+          - not_null
+      - name: high
+        tests:
+          - not_null
+      - name: low
+        tests:
+          - not_null
+      - name: close
+        tests:
+          - not_null
+      - name: volume
+        tests:
+          - not_null
+      - name: total_trades
+        tests:
+          - not_null
+
+  - name: fct_crypto_1h
+    description: "1-hour aggregated OHLCV candlestick bars for macro trend analysis."
+    columns:
+      - name: symbol
+        tests:
+          - not_null
+      - name: bucket_time
+        tests:
+          - not_null
+      - name: open
+        tests:
+          - not_null
+      - name: high
+        tests:
+          - not_null
+      - name: low
+        tests:
+          - not_null
+      - name: close
+        tests:
+          - not_null
+
+  - name: fct_daily_market_summary
+    description: "Daily aggregate summary metrics per asset (price change %, total volume, turnover USD)."
+    columns:
+      - name: symbol
+        tests:
+          - not_null
+      - name: trade_date
+        tests:
+          - not_null
+      - name: open_price
+        tests:
+          - not_null
+      - name: close_price
+        tests:
+          - not_null
+      - name: total_volume
+        tests:
+          - not_null
+      - name: total_trades
+        tests:
+          - not_null
+
+  - name: fct_ml_crypto_features_5m
+    description: "Machine learning feature store engineered from 5m bars for BiLSTM and XGBoost models."
+    columns:
+      - name: symbol
+        tests:
+          - not_null
+      - name: bucket_time
+        tests:
+          - not_null
+      - name: close
+        tests:
+          - not_null
+      - name: volume
+        tests:
+          - not_null

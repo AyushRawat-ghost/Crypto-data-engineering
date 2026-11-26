@@ -131,8 +131,10 @@ airflow-scheduler.pid
 airflow/logs/
 
 # ==============================================================================
-# AI / ML Models, Weights & Experiment Tracking
+# AI / ML Models, Weights, Checkpoints & Experiment Tracking
 # ==============================================================================
+ai_engine/registry/checkpoints/*
+!ai_engine/registry/checkpoints/.gitkeep
 ai_engine/models/*.pkl
 ai_engine/models/*.joblib
 ai_engine/models/*.pt
@@ -140,7 +142,6 @@ ai_engine/models/*.pth
 ai_engine/models/*.bin
 ai_engine/models/*.onnx
 ai_engine/models/*.h5
-ai_engine/checkpoints/
 ai_engine/runs/
 .ipynb_checkpoints
 */.ipynb_checkpoints/*

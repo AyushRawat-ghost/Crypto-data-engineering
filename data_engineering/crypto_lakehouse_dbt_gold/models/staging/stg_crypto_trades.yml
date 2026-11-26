@@ -1,0 +1,40 @@
+version: 2
+
+models:
+  - name: stg_crypto_trades
+    description: "Staging layer for clean, deduplicated crypto trades from Silver Delta Lake."
+    columns:
+      - name: trade_id
+        description: "Unique trade identifier from exchange."
+        tests:
+          - not_null
+      - name: symbol
+        description: "Trading pair symbol (e.g. BTCUSDT, ETHUSDT, SOLUSDT)."
+        tests:
+          - not_null
+      - name: price
+        description: "Executed trade price in quote currency."
+        tests:
+          - not_null
+      - name: quantity
+        description: "Executed trade volume in base currency."
+        tests:
+          - not_null
+      - name: quote_volume
+        description: "Turnover volume (price * quantity)."
+        tests:
+          - not_null
+      - name: trade_time
+        description: "UTC timestamp of execution."
+        tests:
+          - not_null
+      - name: taker_side
+        description: "Aggressive taker order direction (BUY or SELL)."
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['BUY', 'SELL']
+      - name: trade_date
+        description: "Partition date of the trade."
+        tests:
+          - not_null

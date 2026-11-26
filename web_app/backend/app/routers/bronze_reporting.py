@@ -3,8 +3,6 @@ from typing import Optional, List, Dict, Any
 from datetime import datetime
 from fastapi import APIRouter, HTTPException, Query, Path
 from pydantic import BaseModel
-import psycopg2
-from psycopg2.extras import RealDictCursor
 
 router = APIRouter(prefix="/api/bronze", tags=["Bronze Observability & Reporting"])
 
@@ -15,14 +13,19 @@ DB_USER = os.getenv("POSTGRES_USER", "airflow")
 DB_PASS = os.getenv("POSTGRES_PASSWORD", "airflow")
 
 def get_db():
-    return psycopg2.connect(
-        host=DB_HOST,
-        port=DB_PORT,
-        dbname=DB_NAME,
-        user=DB_USER,
-        password=DB_PASS,
-        cursor_factory=RealDictCursor
-    )
+    try:
+        import psycopg2
+        from psycopg2.extras import RealDictCursor
+        return psycopg2.connect(
+            host=DB_HOST,
+            port=DB_PORT,
+            dbname=DB_NAME,
+            user=DB_USER,
+            password=DB_PASS,
+            cursor_factory=RealDictCursor
+        )
+    except Exception:
+        return None
 
 class RunResponse(BaseModel):
     run_id: str
@@ -82,7 +85,8 @@ def get_bronze_summary():
                         COUNT(*) AS total_errors,
                         COUNT(*) FILTER (WHERE is_resolved = FALSE) AS unresolved_errors,
                         COUNT(*) FILTER (WHERE severity = 'FATAL') AS fatal_errors
-                    FROM observability.bronze_error_logs;
+                    FROM observability.bronze_error_logs
+                    WHERE component IN ('binance_downloader', 'bronze_stream', 'bronze_cold') OR component LIKE 'bronze%' OR component LIKE 'binance%';
                 """)
                 error_stats = cur.fetchone()
 
@@ -123,7 +127,7 @@ def get_bronze_runs(
     try:
         with get_db() as conn:
             with conn.cursor() as cur:
-                query = "SELECT * FROM observability.bronze_pipeline_runs WHERE 1=1"
+                query = "SELECT * FROM observability.bronze_pipeline_runs WHERE (pipeline_type IN ('SPARK_BRONZE_STREAM', 'COLD_BATCH', 'HOT_STREAM') OR pipeline_type LIKE 'BRONZE%')"
                 params = []
                 if status:
                     query += " AND status = %s"
@@ -151,7 +155,7 @@ def get_bronze_errors(
     try:
         with get_db() as conn:
             with conn.cursor() as cur:
-                query = "SELECT * FROM observability.bronze_error_logs WHERE 1=1"
+                query = "SELECT * FROM observability.bronze_error_logs WHERE (component IN ('binance_downloader', 'bronze_stream', 'bronze_cold') OR component LIKE 'bronze%' OR component LIKE 'binance%')"
                 params = []
                 if severity:
                     query += " AND severity = %s"
@@ -170,6 +174,7 @@ def get_bronze_errors(
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+@router.post("/errors/{error_id}/resolve")
 @router.patch("/errors/{error_id}/resolve")
 def resolve_bronze_error(
     error_id: int = Path(..., ge=1),
@@ -194,6 +199,51 @@ def resolve_bronze_error(
                 if not res:
                     raise HTTPException(status_code=404, detail="Error log not found")
                 return {"status": "success", "message": f"Error {error_id} marked as resolved", "data": res}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/errors/{error_id}/toggle-status")
+@router.patch("/errors/{error_id}/toggle-status")
+def toggle_bronze_error_status(
+    error_id: int = Path(..., ge=1),
+    resolved_by: str = Query("operator")
+):
+    """Toggles incident between ACTIVE and RESOLVED."""
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT error_id, is_resolved FROM observability.bronze_error_logs WHERE error_id = %s",
+                    (error_id,)
+                )
+                existing = cur.fetchone()
+                if not existing:
+                    raise HTTPException(status_code=404, detail="Error log not found")
+                new_resolved = not existing["is_resolved"]
+                if new_resolved:
+                    cur.execute(
+                        """
+                        UPDATE observability.bronze_error_logs
+                        SET is_resolved = TRUE, resolved_at = NOW(), resolved_by = %s
+                        WHERE error_id = %s
+                        RETURNING error_id, is_resolved, resolved_at;
+                        """,
+                        (resolved_by, error_id)
+                    )
+                else:
+                    cur.execute(
+                        """
+                        UPDATE observability.bronze_error_logs
+                        SET is_resolved = FALSE, resolved_at = NULL, resolved_by = NULL
+                        WHERE error_id = %s
+                        RETURNING error_id, is_resolved, resolved_at;
+                        """,
+                        (error_id,)
+                    )
+                res = cur.fetchone()
+                return {"status": "success", "new_status": "RESOLVED" if res["is_resolved"] else "ACTIVE", "data": res}
     except HTTPException:
         raise
     except Exception as e:

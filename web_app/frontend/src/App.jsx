@@ -1,73 +1,117 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import Sidebar, { LAYERS } from './components/Sidebar';
+import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import BronzeView from './components/BronzeView';
 import SilverView from './components/SilverView';
 import GoldView from './components/GoldView';
 import AiView from './components/AiView';
 import WebAppView from './components/WebAppView';
+import InfrastructureView from './components/InfrastructureView';
+import OrchestrationView from './components/OrchestrationView';
+import AdminSqlRunner from './components/AdminSqlRunner';
+import AdminJupyterHub from './components/AdminJupyterHub';
+import AdminAiStudio from './components/AdminAiStudio';
+import AdminMlflowTracker from './components/AdminMlflowTracker';
+import BiVisualizer from './components/BiVisualizer';
+import MarketChatbot from './components/MarketChatbot';
 import ErrorModal from './components/ErrorModal';
 
 export default function App() {
+  const [userRole, setUserRole] = useState('admin'); // 'admin' or 'general'
   const [currentLayer, setCurrentLayer] = useState('bronze');
   const [currentSub, setCurrentSub] = useState('telemetry');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [selectedError, setSelectedError] = useState(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [countdown, setCountdown] = useState(5);
 
-  // Data states
+  // Layer-specific data states
   const [bronzeSummary, setBronzeSummary] = useState(null);
-  const [bronzeRuns, setBronzeRuns] = useState([]);
-  const [bronzeErrors, setBronzeErrors] = useState([]);
   const [bronzePartitions, setBronzePartitions] = useState([]);
   const [silverData, setSilverData] = useState(null);
   const [goldData, setGoldData] = useState(null);
   const [aiData, setAiData] = useState(null);
   const [webAppData, setWebAppData] = useState(null);
 
-  const fetchLayerData = useCallback(async () => {
+  // Current active layer runs, errors, and stats
+  const [layerRuns, setLayerRuns] = useState([]);
+  const [layerErrors, setLayerErrors] = useState([]);
+  const [statsByLayer, setStatsByLayer] = useState({});
+
+  // Fetch summaries and stats across all layers
+  const fetchGlobalSummaries = useCallback(async () => {
     try {
       setIsRefreshing(true);
-      // Fetch all layer summaries in parallel
-      const [bSummaryRes, bRunsRes, bErrorsRes, bPartsRes, sRes, gRes, aRes, wRes] = await Promise.allSettled([
+      const layers = ['bronze', 'silver', 'gold', 'ai', 'webapp'];
+
+      const [bSummary, sData, gData, aData, wData, partitions, ...statsList] = await Promise.all([
         fetch('/api/bronze/summary').then(r => r.ok ? r.json() : null),
-        fetch('/api/bronze/runs?limit=25').then(r => r.ok ? r.json() : []),
-        fetch('/api/bronze/errors?limit=50').then(r => r.ok ? r.json() : []),
-        fetch('/api/bronze/partitions').then(r => r.ok ? r.json() : []),
-        fetch('/api/silver/summary').then(r => r.ok ? r.json() : fetch('/api/layers/silver/summary').then(r2 => r2.ok ? r2.json() : null)),
+        fetch('/api/silver/summary').then(r => r.ok ? r.json() : null),
         fetch('/api/layers/gold/summary').then(r => r.ok ? r.json() : null),
         fetch('/api/layers/ai/summary').then(r => r.ok ? r.json() : null),
         fetch('/api/layers/webapp/summary').then(r => r.ok ? r.json() : null),
+        fetch('/api/bronze/partitions').then(r => r.ok ? r.json() : []),
+        ...layers.map(l => fetch(`/api/observability/stats?layer=${l}`).then(r => r.ok ? r.json() : { total_errors: 0, unresolved_errors: 0, resolved_errors: 0 }))
       ]);
 
-      if (bSummaryRes.status === 'fulfilled' && bSummaryRes.value) setBronzeSummary(bSummaryRes.value);
-      if (bRunsRes.status === 'fulfilled' && bRunsRes.value) setBronzeRuns(bRunsRes.value);
-      if (bErrorsRes.status === 'fulfilled' && bErrorsRes.value) setBronzeErrors(bErrorsRes.value);
-      if (bPartsRes.status === 'fulfilled' && bPartsRes.value) setBronzePartitions(bPartsRes.value);
-      if (sRes.status === 'fulfilled' && sRes.value) setSilverData(sRes.value);
-      if (gRes.status === 'fulfilled' && gRes.value) setGoldData(gRes.value);
-      if (aRes.status === 'fulfilled' && aRes.value) setAiData(aRes.value);
-      if (wRes.status === 'fulfilled' && wRes.value) setWebAppData(wRes.value);
+      if (bSummary) setBronzeSummary(bSummary);
+      if (sData) setSilverData(sData);
+      if (gData) setGoldData(gData);
+      if (aData) setAiData(aData);
+      if (wData) setWebAppData(wData);
+      if (partitions) setBronzePartitions(partitions);
+
+      const statsMap = {};
+      layers.forEach((l, idx) => {
+        statsMap[l] = statsList[idx] || { total_errors: 0, unresolved_errors: 0, resolved_errors: 0 };
+      });
+      setStatsByLayer(statsMap);
     } catch (err) {
-      console.error('Error fetching telemetry:', err);
+      console.error('Error fetching lakehouse summaries:', err);
     } finally {
       setIsRefreshing(false);
       setCountdown(5);
     }
   }, []);
 
+  // Fetch runs and errors strictly scoped to the active layer
+  const fetchCurrentLayerData = useCallback(async (layer) => {
+    const validLayers = ['bronze', 'silver', 'gold', 'ai', 'webapp'];
+    if (!validLayers.includes(layer)) {
+      setLayerRuns([]);
+      setLayerErrors([]);
+      return;
+    }
+    try {
+      const [runsRes, errorsRes] = await Promise.all([
+        fetch(`/api/observability/runs?layer=${layer}&limit=25`).then(r => r.ok ? r.json() : []),
+        fetch(`/api/observability/errors?layer=${layer}&limit=50`).then(r => r.ok ? r.json() : [])
+      ]);
+      setLayerRuns(runsRes);
+      setLayerErrors(errorsRes);
+    } catch (e) {
+      console.error(`Error fetching runs/errors for layer ${layer}:`, e);
+    }
+  }, []);
+
   // Initial load
   useEffect(() => {
-    fetchLayerData();
-  }, [fetchLayerData]);
+    fetchGlobalSummaries();
+  }, [fetchGlobalSummaries]);
+
+  // When active layer changes, load runs & errors
+  useEffect(() => {
+    fetchCurrentLayerData(currentLayer);
+  }, [currentLayer, fetchCurrentLayerData]);
 
   // 5s Countdown timer
   useEffect(() => {
     const timer = setInterval(() => {
       setCountdown(prev => {
         if (prev <= 1) {
-          fetchLayerData();
+          fetchGlobalSummaries();
+          fetchCurrentLayerData(currentLayer);
           return 5;
         }
         return prev - 1;
@@ -75,102 +119,195 @@ export default function App() {
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [fetchLayerData]);
+  }, [fetchGlobalSummaries, fetchCurrentLayerData, currentLayer]);
 
-  // Resolve error action
-  const handleResolveError = async (errorId) => {
+  // Toggle Error Status (Active <-> Resolved)
+  const handleToggleErrorStatus = async (errorId) => {
     try {
-      const res = await fetch(`/api/bronze/errors/${errorId}/resolve`, {
+      setLayerErrors(prev => prev.map(err => {
+        if (err.error_id === errorId) {
+          return { ...err, resolved: !err.resolved };
+        }
+        return err;
+      }));
+
+      const res = await fetch(`/api/observability/errors/${errorId}/toggle-status`, {
         method: 'POST'
       });
       if (res.ok) {
-        await fetchLayerData();
+        fetchGlobalSummaries();
+        fetchCurrentLayerData(currentLayer);
       }
     } catch (err) {
-      console.error('Failed to resolve error:', err);
+      console.error('Failed to toggle error status:', err);
     }
   };
 
   const handleSelectNav = (layerId, subId) => {
     setCurrentLayer(layerId);
-    setCurrentSub(subId);
-    setSidebarOpen(false); // Close on mobile after selection
+    setCurrentSub(subId || 'telemetry');
+    setSidebarOpen(false);
+  };
+
+  const handleToggleSidebar = () => {
+    if (window.innerWidth < 1024) {
+      setSidebarOpen(prev => !prev);
+    } else {
+      setSidebarCollapsed(prev => !prev);
+    }
+  };
+
+  const handleToggleRole = () => {
+    if (userRole === 'admin') {
+      setUserRole('general');
+      setCurrentLayer('bi_visualizer');
+    } else {
+      setUserRole('admin');
+      setCurrentLayer('bronze');
+      setCurrentSub('telemetry');
+    }
   };
 
   return (
-    <div className="min-h-screen bg-zinc-950 flex flex-col antialiased">
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col font-sans selection:bg-amber-500/30 selection:text-amber-200">
       {/* Sidebar Navigation */}
-      <Sidebar 
+      <Sidebar
+        userRole={userRole}
         currentLayer={currentLayer}
         currentSub={currentSub}
         onSelect={handleSelectNav}
         isOpen={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
-        stats={{
-          unresolvedErrors: bronzeErrors.filter(e => !e.resolved).length
-        }}
+        isCollapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed(prev => !prev)}
+        statsByLayer={statsByLayer}
       />
 
-      {/* Main Content Area (Offset for desktop sidebar) */}
-      <div className="lg:pl-72 flex-1 flex flex-col min-w-0">
-        <Header 
+      {/* Main Content Area */}
+      <div className={`flex-1 flex flex-col transition-all duration-300 ${sidebarCollapsed ? 'lg:pl-20' : 'lg:pl-72'}`}>
+        <Header
+          userRole={userRole}
+          onToggleRole={handleToggleRole}
           currentLayer={currentLayer}
           currentSub={currentSub}
-          onToggleSidebar={() => setSidebarOpen(prev => !prev)}
-          onRefresh={fetchLayerData}
+          onToggleSidebar={handleToggleSidebar}
+          onRefresh={() => {
+            fetchGlobalSummaries();
+            fetchCurrentLayerData(currentLayer);
+          }}
           isRefreshing={isRefreshing}
           countdown={countdown}
         />
 
-        <main className="flex-1 p-4 lg:p-8 max-w-7xl w-full mx-auto">
-          {currentLayer === 'bronze' && (
-            <BronzeView 
-              currentSub={currentSub}
-              summary={bronzeSummary}
-              runs={bronzeRuns}
-              errors={bronzeErrors}
-              partitions={bronzePartitions}
-              onSelectError={setSelectedError}
-              onResolveError={handleResolveError}
-            />
+        <main className="flex-1 p-4 lg:p-6 max-w-7xl w-full mx-auto">
+          {/* ADMIN SIDE VIEWS */}
+          {userRole === 'admin' && (
+            <>
+              {currentLayer === 'bronze' && (
+                <BronzeView
+                  currentSub={currentSub}
+                  summary={bronzeSummary}
+                  runs={layerRuns}
+                  errors={layerErrors}
+                  partitions={bronzePartitions}
+                  onSelectError={setSelectedError}
+                  onToggleStatus={handleToggleErrorStatus}
+                />
+              )}
+
+              {currentLayer === 'silver' && (
+                <SilverView
+                  currentSub={currentSub}
+                  data={silverData}
+                  runs={layerRuns}
+                  errors={layerErrors}
+                  onSelectError={setSelectedError}
+                  onToggleStatus={handleToggleErrorStatus}
+                />
+              )}
+
+              {currentLayer === 'gold' && (
+                <GoldView
+                  currentSub={currentSub}
+                  data={goldData}
+                  runs={layerRuns}
+                  errors={layerErrors}
+                  onSelectError={setSelectedError}
+                  onToggleStatus={handleToggleErrorStatus}
+                />
+              )}
+
+              {currentLayer === 'ai' && (
+                <AiView
+                  currentSub={currentSub}
+                  data={aiData}
+                  runs={layerRuns}
+                  errors={layerErrors}
+                  onSelectError={setSelectedError}
+                  onToggleStatus={handleToggleErrorStatus}
+                />
+              )}
+
+              {currentLayer === 'webapp' && (
+                <WebAppView
+                  currentSub={currentSub}
+                  data={webAppData}
+                  runs={layerRuns}
+                  errors={layerErrors}
+                  onSelectError={setSelectedError}
+                  onToggleStatus={handleToggleErrorStatus}
+                />
+              )}
+
+              {currentLayer === 'infra' && (
+                <InfrastructureView />
+              )}
+
+              {currentLayer === 'orchestration' && (
+                <OrchestrationView />
+              )}
+
+              {currentLayer === 'admin_mlflow' && (
+                <AdminMlflowTracker />
+              )}
+
+              {currentLayer === 'admin_sql' && (
+                <AdminSqlRunner />
+              )}
+
+              {currentLayer === 'admin_jupyter' && (
+                <AdminJupyterHub />
+              )}
+
+              {currentLayer === 'admin_ai_studio' && (
+                <AdminAiStudio />
+              )}
+            </>
           )}
 
-          {currentLayer === 'silver' && (
-            <SilverView 
-              currentSub={currentSub}
-              data={silverData}
-            />
-          )}
+          {/* GENERAL USER VIEWS */}
+          {userRole === 'general' && (
+            <>
+              {currentLayer === 'bi_visualizer' && (
+                <BiVisualizer />
+              )}
 
-          {currentLayer === 'gold' && (
-            <GoldView 
-              currentSub={currentSub}
-              data={goldData}
-            />
-          )}
-
-          {currentLayer === 'ai' && (
-            <AiView 
-              currentSub={currentSub}
-              data={aiData}
-            />
-          )}
-
-          {currentLayer === 'webapp' && (
-            <WebAppView 
-              currentSub={currentSub}
-              data={webAppData}
-            />
+              {currentLayer === 'market_chat' && (
+                <MarketChatbot />
+              )}
+            </>
           )}
         </main>
       </div>
 
-      {/* Error Trace Diagnostics Modal */}
-      <ErrorModal 
-        error={selectedError}
-        onClose={() => setSelectedError(null)}
-        onResolve={handleResolveError}
-      />
+      {/* Inspect Error Traceback Modal */}
+      {selectedError && (
+        <ErrorModal
+          error={selectedError}
+          onClose={() => setSelectedError(null)}
+          onToggleStatus={handleToggleErrorStatus}
+        />
+      )}
     </div>
   );
 }

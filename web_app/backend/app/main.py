@@ -8,6 +8,11 @@ from app.routers.bronze_reporting import router as bronze_router
 from app.routers.silver_reporting import router as silver_router
 from app.routers.gold_reporting import router as gold_router
 from app.routers.lakehouse_overview import router as layers_router
+from app.routers.observability_reporting import router as observability_router
+from app.routers.infra_reporting import router as infra_router
+from app.routers.orchestration_reporting import router as orchestration_router
+from app.routers.admin_tools import router as admin_router
+from app.routers.user_portal import router as user_router
 
 app = FastAPI(
     title="Crypto Lakehouse API & Observability",
@@ -29,6 +34,11 @@ app.include_router(bronze_router)
 app.include_router(silver_router)
 app.include_router(gold_router)
 app.include_router(layers_router)
+app.include_router(observability_router)
+app.include_router(infra_router)
+app.include_router(orchestration_router)
+app.include_router(admin_router)
+app.include_router(user_router)
 
 # Mount React Frontend Distribution
 FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"

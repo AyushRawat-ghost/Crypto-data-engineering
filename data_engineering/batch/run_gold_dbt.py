@@ -5,6 +5,7 @@ import logging
 import subprocess
 from pathlib import Path
 from datetime import datetime
+from typing import Optional
 
 # Setup paths
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -23,23 +24,35 @@ except ImportError:
     HAS_DB_LOGGER = False
 
 
-def run_gold_pipeline():
+def run_gold_pipeline(trade_date: Optional[str] = None):
     run_id = f"gold_dbt_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}"
     logger.info(f"Starting Gold Layer dbt pipeline [Run ID: {run_id}]...")
+
+    target_date = trade_date or os.environ.get("DBT_TRADE_DATE")
 
     if HAS_DB_LOGGER:
         start_pipeline_run(
             pipeline_type="GOLD_DBT",
             symbol="ALL",
-            target_partition="all",
+            target_partition=target_date or "all_silver_partitions",
             run_id=run_id
         )
 
     try:
         # 1. Run dbt models
-        logger.info(f"Executing 'dbt run' in {DBT_DIR}...")
+        cmd_run = ["dbt", "run", "--profiles-dir", "."]
+        cmd_test = ["dbt", "test", "--profiles-dir", "."]
+        if target_date:
+            logger.info(f"Filtering Gold dbt build to trade_date: {target_date}")
+            vars_json = f'{{"trade_date": "{target_date}"}}'
+            cmd_run.extend(["--vars", vars_json])
+            cmd_test.extend(["--vars", vars_json])
+        else:
+            logger.info("Building Gold marts for ENTIRE Silver layer across all partitions...")
+
+        logger.info(f"Executing '{' '.join(cmd_run)}' in {DBT_DIR}...")
         res_run = subprocess.run(
-            ["dbt", "run", "--profiles-dir", "."],
+            cmd_run,
             cwd=str(DBT_DIR),
             capture_output=True,
             text=True
@@ -50,9 +63,9 @@ def run_gold_pipeline():
         logger.info(f"dbt run succeeded:\n{res_run.stdout}")
 
         # 2. Run dbt tests
-        logger.info("Executing 'dbt test'...")
+        logger.info("Executing dbt test...")
         res_test = subprocess.run(
-            ["dbt", "test", "--profiles-dir", "."],
+            cmd_test,
             cwd=str(DBT_DIR),
             capture_output=True,
             text=True

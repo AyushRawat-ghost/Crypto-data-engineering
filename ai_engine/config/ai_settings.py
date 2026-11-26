@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field
 
 class AISettings(BaseSettings):
@@ -8,9 +8,11 @@ class AISettings(BaseSettings):
     Configuration for the Continuous AI/ML Microstructure & Predictive Engine.
     Handles paths to Gold marts, model registries, server ports, and continuous training gates.
     """
+    model_config = SettingsConfigDict(env_file=".env", extra="allow")
+
     # Environment
-    app_env: str = Field(default="development", env="APP_ENV")
-    device: str = Field(default="cuda" if os.environ.get("CUDA_VISIBLE_DEVICES") else "cpu", env="AI_DEVICE")
+    app_env: str = Field(default="development", validation_alias="APP_ENV")
+    device: str = Field(default="cuda" if os.environ.get("CUDA_VISIBLE_DEVICES") else "cpu", validation_alias="AI_DEVICE")
     
     # Base Directories
     base_dir: Path = Path(__file__).resolve().parent.parent
@@ -22,7 +24,7 @@ class AISettings(BaseSettings):
     # Gold Layer Feature Store (DuckDB / S3)
     duckdb_gold_path: str = Field(
         default=os.getenv("GOLD_DUCKDB_PATH", "/workspace/data_engineering/crypto_lakehouse_dbt_gold/dev.duckdb"),
-        env="GOLD_DUCKDB_PATH"
+        validation_alias="GOLD_DUCKDB_PATH"
     )
     feature_table_name: str = "fct_ml_crypto_features_5m"
     candlestick_table_1m: str = "fct_crypto_ohlcv_1m"
@@ -33,16 +35,24 @@ class AISettings(BaseSettings):
     forecast_horizon: int = Field(default=1, description="Number of bars ahead to predict (1 = next 5-minute bar)")
     
     # Continuous Training (CT) Thresholds
-    min_new_trades_for_retraining: int = Field(default=50000, env="AIRFLOW_MIN_TRAIN_TRADES")
-    min_new_bars_for_retraining: int = Field(default=100, env="AIRFLOW_MIN_TRAIN_BARS")
+    min_new_trades_for_retraining: int = Field(default=50000, validation_alias="AIRFLOW_MIN_TRAIN_TRADES")
+    min_new_bars_for_retraining: int = Field(default=100, validation_alias="AIRFLOW_MIN_TRAIN_BARS")
     champion_sharpe_improvement_min: float = 0.05  # Challenger must beat Champion by 5% Sharpe to swap
     
     # Server / Inference Port
-    server_host: str = Field(default="0.0.0.0", env="AI_SERVER_HOST")
-    server_port: int = Field(default=8888, env="AI_SERVER_PORT")
+    server_host: str = Field(default="0.0.0.0", validation_alias="AI_SERVER_HOST")
+    server_port: int = Field(default=8888, validation_alias="AI_SERVER_PORT")
 
-    class Config:
-        env_file = ".env"
-        extra = "allow"
+    # MLflow Tracking & Registry
+    mlflow_tracking_uri: str = Field(
+        default=os.getenv("MLFLOW_TRACKING_URI", "sqlite:////workspace/ai_engine/registry/mlflow.db"),
+        validation_alias="MLFLOW_TRACKING_URI"
+    )
+    mlflow_artifact_root: str = Field(
+        default=os.getenv("MLFLOW_ARTIFACT_ROOT", "/workspace/ai_engine/registry/mlflow_artifacts"),
+        validation_alias="MLFLOW_ARTIFACT_ROOT"
+    )
+    mlflow_experiment_volatility: str = "crypto_volatility_bilstm"
+    mlflow_experiment_direction: str = "crypto_direction_xgboost"
 
 ai_settings = AISettings()
