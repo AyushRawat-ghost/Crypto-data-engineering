@@ -20,39 +20,31 @@ The platform is designed to be cloud-agnostic, leveraging standard open protocol
 
 ---
 
-## 2. Lakehouse Storage Setup (S3 / GCS)
+## 2. Lakehouse Infrastructure Automation (Terraform IaC)
 
-### AWS S3 Setup
-1. **Create Bucket & Folders:**
-   ```bash
-   aws s3 mb s3://crypto-lakehouse-prod --region us-east-1
-   aws s3api put-bucket-versioning --bucket crypto-lakehouse-prod --versioning-configuration Status=Enabled
-   ```
-2. **Directory Structure:**
-   ```text
-   s3://crypto-lakehouse-prod/
-   ├── bronze/
-   │   └── crypto_trades/       # Raw JSON payloads (partitioned by trade_date)
-   ├── silver/
-   │   ├── crypto_trades/       # Curated & deduplicated Delta Lake table
-   │   └── quarantine_dlq/      # Dead-letter queue for corrupt/rejected records
-   └── gold/
-       └── marts/               # Materialized OHLCV candlesticks & feature sets
-   ```
-3. **Storage Tiering (Cost Optimization):**
-   - Configure S3 Intelligent-Tiering or lifecycle rules to transition Bronze partitions older than 90 days to Glacier Instant Retrieval.
+Rather than manually creating AWS buckets, IAM roles, and SQS queues, provision the complete AWS foundation using Terraform in [infra/aws/terraform/](file:///c:/Users/ayush/Git%20Repo/Archived/Crypto-data-engineering/infra/aws/terraform/):
 
-### GCP Cloud Storage (GCS) Setup
-1. **Create Bucket:**
-   ```bash
-   gcloud storage buckets create gs://crypto-lakehouse-prod --location=us-central1 --uniform-bucket-level-access
-   ```
-2. **Delta Lake Connector for GCS:**
-   - Use `io.delta:delta-spark_2.12:3.2.0` with `com.google.cloud.bigdataoss:gcs-connector:hadoop3-2.2.14`.
+```bash
+cd infra/aws/terraform
+terraform init
+terraform plan
+terraform apply -auto-approve
+```
+
+This automated blueprint deploys:
+1. **S3 Bucket (`crypto-lakehouse-prod-storage`):**
+   - AES256 server-side encryption.
+   - Public access block.
+   - Versioning enabled for Delta Lake ACID log protection.
+   - S3 Lifecycle Rule: Transitions Bronze partitions older than 90 days to **Glacier Instant Retrieval**, aborts incomplete multipart uploads after 7 days, and purges streaming checkpoints after 30 days.
+2. **SQS Event Notification Queue:**
+   - Captures `s3:ObjectCreated:*` events on `bronze/` to power Databricks Auto Loader in event-driven streaming mode without expensive directory listings.
+3. **IAM Storage Access Role:**
+   - Least-privilege policy granting read/write access to S3 and SQS for Databricks Unity Catalog, AWS MWAA, and EMR Serverless.
 
 ---
 
-## 3. Spark Batch Execution in the Cloud
+## 3. Databricks Delta Live Tables (DLT) & Spark Batch Execution
 
 In the local environment, `bronze_to_silver.py` runs inside `de-workspace` with local Spark. In the cloud, it runs as an autoscaling serverless batch job.
 

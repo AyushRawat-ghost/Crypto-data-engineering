@@ -1,0 +1,81 @@
+name: Deploy Crypto Lakehouse to AWS & Databricks
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy_infra:
+        description: 'Deploy Terraform Infrastructure to AWS'
+        required: true
+        type: boolean
+        default: true
+      deploy_containers:
+        description: 'Build and push Docker containers to ECR'
+        required: true
+        type: boolean
+        default: false
+
+concurrency:
+  group: production-deployment
+  cancel-in-progress: false
+
+jobs:
+  # ===========================================================================
+  # 1. Terraform AWS Infrastructure Provisioning
+  # ===========================================================================
+  provision-aws:
+    name: Terraform Apply (AWS S3, IAM, SQS)
+    if: ${{ github.event.inputs.deploy_infra == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION || 'us-east-1' }}
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.7.0"
+
+      - name: Terraform Init
+        working-directory: infra/aws/terraform
+        run: terraform init
+
+      - name: Terraform Plan
+        working-directory: infra/aws/terraform
+        run: terraform plan -out=tfplan
+
+      - name: Terraform Apply
+        working-directory: infra/aws/terraform
+        run: terraform apply -auto-approve tfplan
+
+  # ===========================================================================
+  # 2. Databricks DLT & Workflow Deployment
+  # ===========================================================================
+  deploy-databricks:
+    name: Sync Databricks DLT Pipeline & Workflow
+    needs: [provision-aws]
+    if: always() && (needs.provision-aws.result == 'success' || needs.provision-aws.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Databricks CLI
+        uses: databricks/setup-cli@main
+
+      - name: Sync DLT Script to Databricks Workspace
+        if: ${{ secrets.DATABRICKS_HOST != '' && secrets.DATABRICKS_TOKEN != '' }}
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+        run: |
+          databricks workspace import \
+            infra/aws/databricks/dlt_crypto_medallion.py \
+            /Shared/CryptoLakehouse/dlt_crypto_medallion.py \
+            --language PYTHON --overwrite

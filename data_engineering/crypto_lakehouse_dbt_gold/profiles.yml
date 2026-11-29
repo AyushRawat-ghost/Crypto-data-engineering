@@ -1,0 +1,52 @@
+crypto_lakehouse_dbt_gold:
+  target: "{{ env_var('DBT_TARGET', 'dev') }}"
+  outputs:
+    # -------------------------------------------------------------------------
+    # 1. Local Development (DuckDB + S3 / MinIO Delta Reader)
+    # -------------------------------------------------------------------------
+    dev:
+      type: duckdb
+      path: dev.duckdb
+      threads: 1
+      extensions:
+        - httpfs
+        - parquet
+        - delta
+      secrets:
+        - type: s3
+          key_id: "{{ env_var('AWS_ACCESS_KEY_ID', 'minioadmin') }}"
+          secret: "{{ env_var('AWS_SECRET_ACCESS_KEY', 'minioadminpassword') }}"
+          endpoint: "{{ env_var('S3_ENDPOINT', 'minio:9000') }}"
+          use_ssl: false
+          url_style: path
+          region: "{{ env_var('AWS_REGION', 'us-east-1') }}"
+      settings:
+        http_timeout: 600000
+        max_memory: '3GB'
+
+    # -------------------------------------------------------------------------
+    # 2. Production Cloud: Databricks Unity Catalog & SQL Warehouses
+    # -------------------------------------------------------------------------
+    databricks:
+      type: databricks
+      schema: "{{ env_var('DATABRICKS_SCHEMA', 'gold') }}"
+      host: "{{ env_var('DATABRICKS_HOST', '') }}"
+      http_path: "{{ env_var('DATABRICKS_HTTP_PATH', '') }}"
+      token: "{{ env_var('DATABRICKS_TOKEN', '') }}"
+      catalog: "{{ env_var('DATABRICKS_CATALOG', 'crypto_lakehouse') }}"
+      threads: 4
+
+    # -------------------------------------------------------------------------
+    # 3. Production Cloud: Snowflake Data Cloud
+    # -------------------------------------------------------------------------
+    snowflake:
+      type: snowflake
+      account: "{{ env_var('SNOWFLAKE_ACCOUNT', '') }}"
+      user: "{{ env_var('SNOWFLAKE_USER', '') }}"
+      password: "{{ env_var('SNOWFLAKE_PASSWORD', '') }}"
+      role: "{{ env_var('SNOWFLAKE_ROLE', 'SYSADMIN') }}"
+      database: "{{ env_var('SNOWFLAKE_DATABASE', 'CRYPTO_LAKEHOUSE') }}"
+      warehouse: "{{ env_var('SNOWFLAKE_WAREHOUSE', 'COMPUTE_WH') }}"
+      schema: "{{ env_var('SNOWFLAKE_SCHEMA', 'GOLD') }}"
+      threads: 4
+      client_session_keep_alive: false

@@ -33,7 +33,8 @@ models:
         tests:
           - not_null
           - accepted_values:
-              values: ['BUY', 'SELL']
+              arguments:
+                values: ['BUY', 'SELL']
       - name: trade_date
         description: "Partition date of the trade."
         tests:

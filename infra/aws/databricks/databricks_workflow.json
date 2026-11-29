@@ -1,0 +1,80 @@
+{
+  "name": "Crypto_Lakehouse_End_To_End_Workflow",
+  "tags": {
+    "project": "CryptoLakehouse",
+    "tier": "Production",
+    "cloud": "AWS"
+  },
+  "job_clusters": [
+    {
+      "job_cluster_key": "lakehouse_general_cluster",
+      "new_cluster": {
+        "spark_version": "14.3.x-scala2.12",
+        "aws_attributes": {
+          "first_on_demand": 1,
+          "availability": "SPOT_WITH_FALLBACK",
+          "instance_profile_arn": "{{lakehouse_access_role_arn}}"
+        },
+        "node_type_id": "m5.xlarge",
+        "num_workers": 2,
+        "spark_conf": {
+          "spark.databricks.delta.preview.enabled": "true",
+          "spark.sql.streaming.forceDeleteTempCheckpointLocation": "true"
+        }
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "task_key": "1_run_dlt_medallion_pipeline",
+      "description": "Executes Bronze Ingestion, Silver Quality Gating & Gold Resampling via Delta Live Tables",
+      "pipeline_task": {
+        "pipeline_id": "{{dlt_pipeline_id}}",
+        "full_refresh": false
+      },
+      "timeout_seconds": 1800
+    },
+    {
+      "task_key": "2_run_dbt_data_quality_tests",
+      "description": "Runs dbt-databricks financial invariants and schema assertions across Unity Catalog marts",
+      "depends_on": [
+        {
+          "task_key": "1_run_dlt_medallion_pipeline"
+        }
+      ],
+      "dbt_task": {
+        "project_directory": "crypto_lakehouse_dbt_gold",
+        "commands": [
+          "dbt run --target databricks",
+          "dbt test --target databricks"
+        ],
+        "schema": "gold"
+      },
+      "job_cluster_key": "lakehouse_general_cluster",
+      "timeout_seconds": 900
+    },
+    {
+      "task_key": "3_train_and_evaluate_ai_models",
+      "description": "Retrains BiLSTM Volatility + XGBoost Classifier, evaluates against thresholds, and registers to MLflow",
+      "depends_on": [
+        {
+          "task_key": "2_run_dbt_data_quality_tests"
+        }
+      ],
+      "spark_python_task": {
+        "python_file": "ai_engine/training/train_models.py",
+        "parameters": [
+          "--env", "cloud",
+          "--tracking-uri", "databricks"
+        ]
+      },
+      "job_cluster_key": "lakehouse_general_cluster",
+      "timeout_seconds": 1800
+    }
+  ],
+  "schedule": {
+    "quartz_cron_expression": "0 0 * * * ?",
+    "timezone_id": "UTC",
+    "pause_status": "UNPAUSED"
+  }
+}

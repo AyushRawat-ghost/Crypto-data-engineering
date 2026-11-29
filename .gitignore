@@ -4,14 +4,19 @@
 .env
 .env.*
 *.env
+**/.env
+**/.env.*
 !.env.example
 !infra/local/.env.example
+!infra/aws/.env.cloud.example
 *.pem
 *.key
 *.crt
 *.pfx
 *credentials*.json
 *service_account*.json
+*accessKeys*.csv
+rootkey.csv
 token.json
 .aws/
 .gcp/
@@ -99,6 +104,7 @@ dbt_modules/
 */dbt_modules/
 profiles.yml
 */profiles.yml
+!data_engineering/crypto_lakehouse_dbt_gold/profiles.yml
 *.user.yml
 
 # ==============================================================================

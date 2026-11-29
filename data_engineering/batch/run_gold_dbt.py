@@ -70,10 +70,47 @@ def run_gold_pipeline(trade_date: Optional[str] = None):
             capture_output=True,
             text=True
         )
-        if res_test.returncode != 0:
-            logger.error(f"dbt test failed:\n{res_test.stderr}\n{res_test.stdout}")
-            raise RuntimeError(f"dbt test exited with code {res_test.returncode}")
-        logger.info(f"dbt test succeeded:\n{res_test.stdout}")
+
+        # Parse test results from target/run_results.json
+        run_results_file = DBT_DIR / "target" / "run_results.json"
+        total_tests = 0
+        passed_tests = 0
+        failed_tests = 0
+        failed_details = []
+
+        if run_results_file.exists():
+            try:
+                import json
+                with open(run_results_file, "r") as f:
+                    results_data = json.load(f)
+                    for test_res in results_data.get("results", []):
+                        total_tests += 1
+                        status = test_res.get("status")
+                        if status == "pass":
+                            passed_tests += 1
+                        else:
+                            failed_tests += 1
+                            test_id = test_res.get("unique_id", "unknown_test")
+                            failed_details.append(f"{test_id} ({status})")
+            except Exception as e_parse:
+                logger.warning(f"Could not parse run_results.json: {e_parse}")
+
+        if res_test.returncode != 0 or failed_tests > 0:
+            err_msg = f"dbt test failed: {failed_tests}/{total_tests} failed. Failures: {', '.join(failed_details)}"
+            logger.error(f"{err_msg}\n{res_test.stderr}\n{res_test.stdout}")
+            if HAS_DB_LOGGER:
+                for f_detail in failed_details:
+                    log_pipeline_error(
+                        component="gold_dbt_test",
+                        error_type="DataQualityAssertionFailure",
+                        error_message=f"Test failed: {f_detail}",
+                        symbol="ALL",
+                        run_id=run_id,
+                        severity="ERROR"
+                    )
+            raise RuntimeError(err_msg)
+
+        logger.info(f"dbt test succeeded: {passed_tests}/{total_tests} data quality tests passed (0 failures).")
 
         # 3. Connect to DuckDB to inspect output counts
         import duckdb
