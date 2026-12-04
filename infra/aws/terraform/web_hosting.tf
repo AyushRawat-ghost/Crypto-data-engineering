@@ -5,7 +5,6 @@
 resource "aws_ecr_repository" "web_app" {
   name                 = "crypto-lakehouse-web"
   image_tag_mutability = "MUTABLE"
-  force_destroy        = true
 
   image_scanning_configuration {
     scan_on_push = true
