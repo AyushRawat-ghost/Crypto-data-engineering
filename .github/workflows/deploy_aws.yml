@@ -164,12 +164,15 @@ jobs:
         uses: databricks/setup-cli@main
 
       - name: Sync DLT Script to Databricks Workspace
-        if: ${{ secrets.DATABRICKS_HOST != '' && secrets.DATABRICKS_TOKEN != '' }}
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
         run: |
-          databricks workspace import \
-            infra/aws/databricks/dlt_crypto_medallion.py \
-            /Shared/CryptoLakehouse/dlt_crypto_medallion.py \
-            --language PYTHON --overwrite
+          if [ -n "${DATABRICKS_HOST}" ] && [ -n "${DATABRICKS_TOKEN}" ]; then
+            databricks workspace import \
+              infra/aws/databricks/dlt_crypto_medallion.py \
+              /Shared/CryptoLakehouse/dlt_crypto_medallion.py \
+              --language PYTHON --overwrite
+          else
+            echo "DATABRICKS_HOST / DATABRICKS_TOKEN not configured; skipping Databricks sync."
+          fi
