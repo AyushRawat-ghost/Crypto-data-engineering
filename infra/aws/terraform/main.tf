@@ -100,8 +100,8 @@ resource "aws_s3_bucket_lifecycle_configuration" "lakehouse_lifecycle" {
 # -----------------------------------------------------------------------------
 
 resource "aws_sqs_queue" "autoloader_queue" {
-  name                      = "${var.lakehouse_bucket_name}-autoloader-queue"
-  message_retention_seconds = 1209600 # 14 days
+  name                       = "${var.lakehouse_bucket_name}-autoloader-queue"
+  message_retention_seconds  = 1209600 # 14 days
   visibility_timeout_seconds = 300
 }
 

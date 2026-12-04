@@ -46,6 +46,24 @@ jobs:
         working-directory: infra/aws/terraform
         run: terraform init
 
+      - name: Import Existing AWS Resources (Idempotent)
+        working-directory: infra/aws/terraform
+        run: |
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          REGION=${{ secrets.AWS_REGION || 'us-east-1' }}
+          BUCKET="crypto-lakehouse-prod-${ACCOUNT_ID}"
+          terraform import aws_s3_bucket.lakehouse "${BUCKET}" || true
+          terraform import aws_s3_bucket_public_access_block.lakehouse_pab "${BUCKET}" || true
+          terraform import aws_s3_bucket_server_side_encryption_configuration.lakehouse_encryption "${BUCKET}" || true
+          terraform import aws_s3_bucket_versioning.lakehouse_versioning "${BUCKET}" || true
+          terraform import aws_s3_bucket_lifecycle_configuration.lakehouse_lifecycle "${BUCKET}" || true
+          terraform import aws_sqs_queue.autoloader_queue "https://sqs.${REGION}.amazonaws.com/${ACCOUNT_ID}/${BUCKET}-autoloader-queue" || true
+          terraform import aws_sqs_queue_policy.autoloader_queue_policy "https://sqs.${REGION}.amazonaws.com/${ACCOUNT_ID}/${BUCKET}-autoloader-queue" || true
+          terraform import aws_s3_bucket_notification.bucket_notification "${BUCKET}" || true
+          terraform import aws_iam_role.lakehouse_access_role "crypto-lakehouse-cloud-access-role" || true
+          terraform import aws_iam_policy.lakehouse_s3_policy "arn:aws:iam::${ACCOUNT_ID}:policy/crypto-lakehouse-s3-access-policy" || true
+          terraform import aws_iam_role_policy_attachment.attach_lakehouse_policy "crypto-lakehouse-cloud-access-role/arn:aws:iam::${ACCOUNT_ID}:policy/crypto-lakehouse-s3-access-policy" || true
+
       - name: Terraform Plan
         working-directory: infra/aws/terraform
         run: terraform plan -out=tfplan

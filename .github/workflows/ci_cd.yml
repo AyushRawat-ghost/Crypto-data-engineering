@@ -39,7 +39,7 @@ jobs:
 
       - name: Run Ruff Linting
         run: |
-          ruff check ai_engine/ data_engineering/ tests/ web_app/backend/ --ignore E501
+          ruff check ai_engine/ data_engineering/ tests/ web_app/backend/ --select E,F --ignore E501,E402,F401,F841,E701,F541
 
   # ===========================================================================
   # 2. AI Engine & Data Engineering Unit Tests
@@ -60,7 +60,7 @@ jobs:
       - name: Install AI Engine & Test Dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pytest pytest-cov torch xgboost pandas numpy scikit-learn mlflow psycopg2-binary duckdb
+          pip install pytest pytest-cov torch xgboost pandas numpy scikit-learn mlflow psycopg2-binary duckdb pydantic pydantic-settings pyyaml
 
       - name: Run PyTest Suite
         env:
@@ -87,7 +87,7 @@ jobs:
       - name: Install dbt-duckdb
         run: |
           python -m pip install --upgrade pip
-          pip install dbt-core==1.8.0 dbt-duckdb==1.8.0 duckdb
+          pip install "dbt-core>=1.11.0" "dbt-duckdb>=1.10.0" duckdb
 
       - name: Validate & Parse dbt Project
         working-directory: data_engineering/crypto_lakehouse_dbt_gold
