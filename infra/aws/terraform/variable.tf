@@ -39,3 +39,15 @@ variable "databricks_external_id" {
   type        = string
   default     = "crypto-lakehouse-databricks-ext-id"
 }
+
+variable "enable_apprunner" {
+  description = "Whether to provision/update the AWS App Runner Web App service (requires ECR image to exist)."
+  type        = bool
+  default     = false
+}
+
+variable "web_image_tag" {
+  description = "Docker image tag in ECR to deploy to AWS App Runner."
+  type        = string
+  default     = "latest"
+}

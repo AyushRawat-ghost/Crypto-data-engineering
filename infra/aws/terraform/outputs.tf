@@ -22,3 +22,13 @@ output "lakehouse_access_role_arn" {
   description = "The ARN of the IAM role to configure in Databricks Unity Catalog or AWS MWAA / EMR Serverless."
   value       = aws_iam_role.lakehouse_access_role.arn
 }
+
+output "ecr_repository_url" {
+  description = "Amazon ECR repository URL for the Crypto Lakehouse Web App."
+  value       = aws_ecr_repository.web_app.repository_url
+}
+
+output "web_app_url" {
+  description = "Public HTTPS URL of the hosted Crypto Lakehouse Web Dashboard on AWS App Runner."
+  value       = length(aws_apprunner_service.web_app) > 0 ? "https://${aws_apprunner_service.web_app[0].service_url}" : ""
+}
