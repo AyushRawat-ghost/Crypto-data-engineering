@@ -51,3 +51,16 @@ variable "web_image_tag" {
   type        = string
   default     = "latest"
 }
+
+variable "enable_rds" {
+  description = "Whether to provision an AWS RDS PostgreSQL instance for cloud observability telemetry."
+  type        = bool
+  default     = false
+}
+
+variable "rds_password" {
+  description = "Master password for the RDS PostgreSQL observability instance."
+  type        = string
+  sensitive   = true
+  default     = "ChangeMeInProd123!"
+}

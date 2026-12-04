@@ -31,16 +31,17 @@ def get_bi_overview(symbol: str = "SOLUSDT"):
     """Returns aggregated market statistics, recent OHLCV bars, and volume distribution for BI visualizer."""
     con = get_duckdb()
     if not con:
-        # Graceful fallback data
+        # Honest empty state when gold.duckdb is not yet synced
         return {
             "symbol": symbol,
-            "last_price": 138.45,
-            "vwap": 137.92,
-            "volume_24h": 4512000.0,
-            "trades_24h": 1579108,
-            "high_24h": 142.10,
-            "low_24h": 133.50,
-            "buy_ratio": 0.534,
+            "data_available": False,
+            "last_price": 0.0,
+            "vwap": 0.0,
+            "volume_24h": 0.0,
+            "trades_24h": 0,
+            "high_24h": 0.0,
+            "low_24h": 0.0,
+            "buy_ratio": 0.5,
             "candles_1m": [],
             "candles_5m": []
         }

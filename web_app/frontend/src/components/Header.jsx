@@ -1,10 +1,12 @@
 import React from 'react';
-import { Menu, RefreshCw, Radio, Shield, User, Lock, ArrowRightLeft } from 'lucide-react';
+import { Menu, RefreshCw, Radio, Shield, User, LogOut } from 'lucide-react';
 import { ADMIN_LAYERS, ADMIN_TOOLS, GENERAL_ITEMS } from './Sidebar';
 
 export default function Header({ 
   userRole = 'admin',
+  authUser = null,
   onToggleRole,
+  onLogout,
   currentLayer, 
   currentSub, 
   onToggleSidebar, 
@@ -72,34 +74,52 @@ export default function Header({
 
       {/* Right: Role Switcher & Live Controls */}
       <div className="flex items-center gap-3">
-        {/* Role Switcher Pill */}
-        <button
-          onClick={onToggleRole}
-          className={`flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-mono font-bold transition-all shadow-md ${
-            isAdmin
-              ? 'bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25'
-              : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
-          }`}
-          title="Toggle between Admin Control Plane and General User Portal"
-        >
-          {isAdmin ? (
-            <>
-              <Shield className="w-3.5 h-3.5 text-amber-400" />
-              <span>👑 ADMIN VIEW</span>
-              <span className="hidden sm:inline text-[10px] text-amber-400/80 font-normal">
-                (Click to switch to User)
-              </span>
-            </>
-          ) : (
-            <>
-              <User className="w-3.5 h-3.5 text-emerald-400" />
-              <span>👤 GENERAL USER</span>
-              <span className="hidden sm:inline text-[10px] text-emerald-400/80 font-normal">
-                (Click to switch to Admin)
-              </span>
-            </>
-          )}
-        </button>
+        {/* Role Switcher Pill (only interactive for Admin accounts) */}
+        {authUser?.role === 'admin' ? (
+          <button
+            onClick={onToggleRole}
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-mono font-bold transition-all shadow-md ${
+              isAdmin
+                ? 'bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25'
+                : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
+            }`}
+            title="Toggle between Admin Control Plane and General User Portal"
+          >
+            {isAdmin ? (
+              <>
+                <Shield className="w-3.5 h-3.5 text-amber-400" />
+                <span>👑 ADMIN VIEW</span>
+                <span className="hidden sm:inline text-[10px] text-amber-400/80 font-normal">
+                  (Preview User)
+                </span>
+              </>
+            ) : (
+              <>
+                <User className="w-3.5 h-3.5 text-emerald-400" />
+                <span>👤 USER PREVIEW</span>
+                <span className="hidden sm:inline text-[10px] text-emerald-400/80 font-normal">
+                  (Back to Admin)
+                </span>
+              </>
+            )}
+          </button>
+        ) : (
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full border bg-emerald-500/15 border-emerald-500/40 text-emerald-300 text-xs font-mono font-bold">
+            <User className="w-3.5 h-3.5 text-emerald-400" />
+            <span>{authUser?.name || 'GENERAL USER'}</span>
+          </div>
+        )}
+
+        {onLogout && (
+          <button
+            onClick={onLogout}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-rose-950/50 text-zinc-400 hover:text-rose-300 border border-zinc-800 hover:border-rose-500/30 text-xs transition-colors"
+            title={`Signed in as ${authUser?.email || 'user'} — Sign Out`}
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Sign Out</span>
+          </button>
+        )}
 
         {/* Live Streaming Indicator */}
         <div className="hidden md:flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-950/40 border border-emerald-500/30 text-emerald-400 text-xs">

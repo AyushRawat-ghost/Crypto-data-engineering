@@ -32,3 +32,8 @@ output "web_app_url" {
   description = "Public HTTP URL of the hosted Crypto Lakehouse Web Dashboard on AWS ECS + ALB."
   value       = "http://${aws_lb.web_app.dns_name}"
 }
+
+output "rds_endpoint" {
+  description = "AWS RDS PostgreSQL endpoint for cloud observability (when enable_rds = true)."
+  value       = length(aws_db_instance.observability) > 0 ? aws_db_instance.observability[0].address : ""
+}

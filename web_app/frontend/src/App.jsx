@@ -15,10 +15,28 @@ import AdminMlflowTracker from './components/AdminMlflowTracker';
 import BiVisualizer from './components/BiVisualizer';
 import MarketChatbot from './components/MarketChatbot';
 import ErrorModal from './components/ErrorModal';
+import LoginView from './components/LoginView';
 
 export default function App() {
-  const [userRole, setUserRole] = useState('admin'); // 'admin' or 'general'
-  const [currentLayer, setCurrentLayer] = useState('bronze');
+  const [authToken, setAuthToken] = useState(() => localStorage.getItem('lakehouse_token') || '');
+  const [authUser, setAuthUser] = useState(() => {
+    try {
+      const saved = localStorage.getItem('lakehouse_user');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [userRole, setUserRole] = useState(() => {
+    try {
+      const saved = localStorage.getItem('lakehouse_user');
+      const parsed = saved ? JSON.parse(saved) : null;
+      return parsed?.role === 'admin' ? 'admin' : 'general';
+    } catch {
+      return 'general';
+    }
+  });
+  const [currentLayer, setCurrentLayer] = useState(() => (userRole === 'admin' ? 'bronze' : 'bi_visualizer'));
   const [currentSub, setCurrentSub] = useState('telemetry');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -157,7 +175,30 @@ export default function App() {
     }
   };
 
+  const handleLoginSuccess = (token, user) => {
+    localStorage.setItem('lakehouse_token', token);
+    localStorage.setItem('lakehouse_user', JSON.stringify(user));
+    setAuthToken(token);
+    setAuthUser(user);
+    if (user.role === 'admin') {
+      setUserRole('admin');
+      setCurrentLayer('bronze');
+      setCurrentSub('telemetry');
+    } else {
+      setUserRole('general');
+      setCurrentLayer('bi_visualizer');
+    }
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem('lakehouse_token');
+    localStorage.removeItem('lakehouse_user');
+    setAuthToken('');
+    setAuthUser(null);
+  };
+
   const handleToggleRole = () => {
+    if (authUser?.role !== 'admin') return;
     if (userRole === 'admin') {
       setUserRole('general');
       setCurrentLayer('bi_visualizer');
@@ -167,6 +208,10 @@ export default function App() {
       setCurrentSub('telemetry');
     }
   };
+
+  if (!authToken || !authUser) {
+    return <LoginView onLoginSuccess={handleLoginSuccess} />;
+  }
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col font-sans selection:bg-amber-500/30 selection:text-amber-200">
@@ -187,7 +232,9 @@ export default function App() {
       <div className={`flex-1 flex flex-col transition-all duration-300 ${sidebarCollapsed ? 'lg:pl-20' : 'lg:pl-72'}`}>
         <Header
           userRole={userRole}
+          authUser={authUser}
           onToggleRole={handleToggleRole}
+          onLogout={handleLogout}
           currentLayer={currentLayer}
           currentSub={currentSub}
           onToggleSidebar={handleToggleSidebar}
@@ -264,7 +311,7 @@ export default function App() {
               )}
 
               {currentLayer === 'orchestration' && (
-                <OrchestrationView />
+                <OrchestrationView authToken={authToken} />
               )}
 
               {currentLayer === 'admin_mlflow' && (

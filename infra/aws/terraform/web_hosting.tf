@@ -193,11 +193,20 @@ resource "aws_ecs_task_definition" "web_app" {
           protocol      = "tcp"
         }
       ]
-      environment = [
-        { name = "STORAGE_BACKEND", value = "aws" },
-        { name = "S3_BUCKET_NAME", value = aws_s3_bucket.lakehouse.id },
-        { name = "AWS_REGION", value = var.aws_region }
-      ]
+      environment = concat(
+        [
+          { name = "STORAGE_BACKEND", value = "aws" },
+          { name = "S3_BUCKET_NAME", value = aws_s3_bucket.lakehouse.id },
+          { name = "AWS_REGION", value = var.aws_region }
+        ],
+        var.enable_rds ? [
+          { name = "POSTGRES_HOST", value = aws_db_instance.observability[0].address },
+          { name = "POSTGRES_PORT", value = "5432" },
+          { name = "POSTGRES_DB", value = aws_db_instance.observability[0].db_name },
+          { name = "POSTGRES_USER", value = aws_db_instance.observability[0].username },
+          { name = "POSTGRES_PASSWORD", value = var.rds_password }
+        ] : []
+      )
     }
   ])
 }
