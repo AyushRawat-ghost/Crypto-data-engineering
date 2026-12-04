@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       deploy_web:
-        description: 'Build & Deploy Web Dashboard to AWS App Runner'
+        description: 'Build & Deploy Web Dashboard to AWS ECS Fargate'
         required: true
         type: boolean
         default: true
@@ -21,10 +21,10 @@ env:
 
 jobs:
   # ===========================================================================
-  # 1. Provision Base AWS Infrastructure (S3, SQS, IAM, ECR)
+  # 1. Provision Base AWS Infrastructure (S3, SQS, IAM, ECR, ALB, ECS Cluster)
   # ===========================================================================
   provision-base-infra:
-    name: 1. Provision AWS S3, IAM & ECR
+    name: 1. Provision AWS Infra & ECR
     runs-on: ubuntu-latest
     outputs:
       ecr_repository_url: ${{ steps.tf_outputs.outputs.ecr_repository_url }}
@@ -44,36 +44,26 @@ jobs:
         with:
           terraform_version: "1.7.0"
 
-      - name: Terraform Init
+      - name: Terraform Init (S3 Remote State)
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: terraform init
 
-      - name: Import Existing AWS Base Resources (Idempotent)
+      - name: Adopt Existing S3 Lakehouse Bucket into State (First Run Only)
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: |
           ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
           BUCKET="crypto-lakehouse-prod-${ACCOUNT_ID}"
-          terraform import -var="enable_apprunner=false" aws_s3_bucket.lakehouse "${BUCKET}" || true
-          terraform import -var="enable_apprunner=false" aws_s3_bucket_public_access_block.lakehouse_pab "${BUCKET}" || true
-          terraform import -var="enable_apprunner=false" aws_s3_bucket_server_side_encryption_configuration.lakehouse_encryption "${BUCKET}" || true
-          terraform import -var="enable_apprunner=false" aws_s3_bucket_versioning.lakehouse_versioning "${BUCKET}" || true
-          terraform import -var="enable_apprunner=false" aws_s3_bucket_lifecycle_configuration.lakehouse_lifecycle "${BUCKET}" || true
-          terraform import -var="enable_apprunner=false" aws_sqs_queue.autoloader_queue "https://sqs.${{ env.AWS_REGION }}.amazonaws.com/${ACCOUNT_ID}/${BUCKET}-autoloader-queue" || true
-          terraform import -var="enable_apprunner=false" aws_sqs_queue_policy.autoloader_queue_policy "https://sqs.${{ env.AWS_REGION }}.amazonaws.com/${ACCOUNT_ID}/${BUCKET}-autoloader-queue" || true
-          terraform import -var="enable_apprunner=false" aws_s3_bucket_notification.bucket_notification "${BUCKET}" || true
-          terraform import -var="enable_apprunner=false" aws_iam_role.lakehouse_access_role "crypto-lakehouse-cloud-access-role" || true
-          terraform import -var="enable_apprunner=false" aws_iam_policy.lakehouse_s3_policy "arn:aws:iam::${ACCOUNT_ID}:policy/crypto-lakehouse-s3-access-policy" || true
-          terraform import -var="enable_apprunner=false" aws_iam_role_policy_attachment.attach_lakehouse_policy "crypto-lakehouse-cloud-access-role/arn:aws:iam::${ACCOUNT_ID}:policy/crypto-lakehouse-s3-access-policy" || true
-          terraform import -var="enable_apprunner=false" aws_ecr_repository.web_app "crypto-lakehouse-web" || true
-          terraform import -var="enable_apprunner=false" aws_ecr_lifecycle_policy.web_app_lifecycle "crypto-lakehouse-web" || true
-          terraform import -var="enable_apprunner=false" aws_iam_role.apprunner_ecr_role "crypto-lakehouse-apprunner-ecr-role" || true
-          terraform import -var="enable_apprunner=false" aws_iam_role_policy_attachment.apprunner_ecr_policy "crypto-lakehouse-apprunner-ecr-role/arn:aws:iam::aws:policy/service-role/AWSAppRunnerServicePolicyForECRAccess" || true
-          terraform import -var="enable_apprunner=false" aws_iam_role.apprunner_instance_role "crypto-lakehouse-apprunner-instance-role" || true
-          terraform import -var="enable_apprunner=false" aws_iam_role_policy_attachment.apprunner_instance_s3_policy "crypto-lakehouse-apprunner-instance-role/arn:aws:iam::${ACCOUNT_ID}:policy/crypto-lakehouse-s3-access-policy" || true
+          if ! terraform state show aws_s3_bucket.lakehouse >/dev/null 2>&1; then
+            terraform import -var="enable_ecs=false" aws_s3_bucket.lakehouse "${BUCKET}" || true
+            terraform import -var="enable_ecs=false" aws_s3_bucket_public_access_block.lakehouse_pab "${BUCKET}" || true
+            terraform import -var="enable_ecs=false" aws_s3_bucket_server_side_encryption_configuration.lakehouse_encryption "${BUCKET}" || true
+            terraform import -var="enable_ecs=false" aws_s3_bucket_versioning.lakehouse_versioning "${BUCKET}" || true
+            terraform import -var="enable_ecs=false" aws_s3_bucket_lifecycle_configuration.lakehouse_lifecycle "${BUCKET}" || true
+          fi
 
       - name: Terraform Apply Base Infrastructure
         working-directory: ${{ env.TF_WORKING_DIR }}
-        run: terraform apply -auto-approve -var="enable_apprunner=false"
+        run: terraform apply -auto-approve -var="enable_ecs=false"
 
       - name: Export ECR Repository URL
         id: tf_outputs
@@ -118,10 +108,10 @@ jobs:
             ${{ needs.provision-base-infra.outputs.ecr_repository_url }}:${{ github.sha }}
 
   # ===========================================================================
-  # 3. Deploy Web App to AWS App Runner & Publish Live URL
+  # 3. Deploy Web App to AWS ECS Fargate & Publish Live URL
   # ===========================================================================
   deploy-web-app:
-    name: 3. Deploy Live Website (AWS App Runner)
+    name: 3. Deploy Live Website (AWS ECS)
     needs: [provision-base-infra, build-and-push-web]
     runs-on: ubuntu-latest
     steps:
@@ -140,46 +130,19 @@ jobs:
         with:
           terraform_version: "1.7.0"
 
-      - name: Terraform Init
+      - name: Terraform Init (S3 Remote State)
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: terraform init
 
-      - name: Import Existing Resources Including App Runner
+      - name: Deploy AWS ECS Fargate Service
         working-directory: ${{ env.TF_WORKING_DIR }}
-        run: |
-          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
-          BUCKET="crypto-lakehouse-prod-${ACCOUNT_ID}"
-          terraform import -var="enable_apprunner=true" -var="web_image_tag=${{ github.sha }}" aws_s3_bucket.lakehouse "${BUCKET}" || true
-          terraform import -var="enable_apprunner=true" -var="web_image_tag=${{ github.sha }}" aws_s3_bucket_public_access_block.lakehouse_pab "${BUCKET}" || true
-          terraform import -var="enable_apprunner=true" -var="web_image_tag=${{ github.sha }}" aws_s3_bucket_server_side_encryption_configuration.lakehouse_encryption "${BUCKET}" || true
-          terraform import -var="enable_apprunner=true" -var="web_image_tag=${{ github.sha }}" aws_s3_bucket_versioning.lakehouse_versioning "${BUCKET}" || true
-          terraform import -var="enable_apprunner=true" -var="web_image_tag=${{ github.sha }}" aws_s3_bucket_lifecycle_configuration.lakehouse_lifecycle "${BUCKET}" || true
-          terraform import -var="enable_apprunner=true" -var="web_image_tag=${{ github.sha }}" aws_sqs_queue.autoloader_queue "https://sqs.${{ env.AWS_REGION }}.amazonaws.com/${ACCOUNT_ID}/${BUCKET}-autoloader-queue" || true
-          terraform import -var="enable_apprunner=true" -var="web_image_tag=${{ github.sha }}" aws_sqs_queue_policy.autoloader_queue_policy "https://sqs.${{ env.AWS_REGION }}.amazonaws.com/${ACCOUNT_ID}/${BUCKET}-autoloader-queue" || true
-          terraform import -var="enable_apprunner=true" -var="web_image_tag=${{ github.sha }}" aws_s3_bucket_notification.bucket_notification "${BUCKET}" || true
-          terraform import -var="enable_apprunner=true" -var="web_image_tag=${{ github.sha }}" aws_iam_role.lakehouse_access_role "crypto-lakehouse-cloud-access-role" || true
-          terraform import -var="enable_apprunner=true" -var="web_image_tag=${{ github.sha }}" aws_iam_policy.lakehouse_s3_policy "arn:aws:iam::${ACCOUNT_ID}:policy/crypto-lakehouse-s3-access-policy" || true
-          terraform import -var="enable_apprunner=true" -var="web_image_tag=${{ github.sha }}" aws_iam_role_policy_attachment.attach_lakehouse_policy "crypto-lakehouse-cloud-access-role/arn:aws:iam::${ACCOUNT_ID}:policy/crypto-lakehouse-s3-access-policy" || true
-          terraform import -var="enable_apprunner=true" -var="web_image_tag=${{ github.sha }}" aws_ecr_repository.web_app "crypto-lakehouse-web" || true
-          terraform import -var="enable_apprunner=true" -var="web_image_tag=${{ github.sha }}" aws_ecr_lifecycle_policy.web_app_lifecycle "crypto-lakehouse-web" || true
-          terraform import -var="enable_apprunner=true" -var="web_image_tag=${{ github.sha }}" aws_iam_role.apprunner_ecr_role "crypto-lakehouse-apprunner-ecr-role" || true
-          terraform import -var="enable_apprunner=true" -var="web_image_tag=${{ github.sha }}" aws_iam_role_policy_attachment.apprunner_ecr_policy "crypto-lakehouse-apprunner-ecr-role/arn:aws:iam::aws:policy/service-role/AWSAppRunnerServicePolicyForECRAccess" || true
-          terraform import -var="enable_apprunner=true" -var="web_image_tag=${{ github.sha }}" aws_iam_role.apprunner_instance_role "crypto-lakehouse-apprunner-instance-role" || true
-          terraform import -var="enable_apprunner=true" -var="web_image_tag=${{ github.sha }}" aws_iam_role_policy_attachment.apprunner_instance_s3_policy "crypto-lakehouse-apprunner-instance-role/arn:aws:iam::${ACCOUNT_ID}:policy/crypto-lakehouse-s3-access-policy" || true
-          APPRUNNER_ARN=$(aws apprunner list-services --query "ServiceSummaryList[?ServiceName=='crypto-lakehouse-web'].ServiceArn" --output text || true)
-          if [ -n "${APPRUNNER_ARN}" ]; then
-            terraform import -var="enable_apprunner=true" -var="web_image_tag=${{ github.sha }}" 'aws_apprunner_service.web_app[0]' "${APPRUNNER_ARN}" || true
-          fi
-
-      - name: Deploy AWS App Runner Service
-        working-directory: ${{ env.TF_WORKING_DIR }}
-        run: terraform apply -auto-approve -var="enable_apprunner=true" -var="web_image_tag=${{ github.sha }}"
+        run: terraform apply -auto-approve -var="enable_ecs=true" -var="web_image_tag=${{ github.sha }}"
 
       - name: Publish Live Website URL
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: |
           WEB_URL=$(terraform output -raw web_app_url)
-          echo "## 🚀 Crypto Lakehouse Web App Deployed!" >> "$GITHUB_STEP_SUMMARY"
+          echo "## 🚀 Crypto Lakehouse Web App Deployed on AWS ECS!" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Live Dashboard URL:** ${WEB_URL}/dashboard" >> "$GITHUB_STEP_SUMMARY"
           echo "- **API Health Check:** ${WEB_URL}/health" >> "$GITHUB_STEP_SUMMARY"

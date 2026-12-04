@@ -29,6 +29,6 @@ output "ecr_repository_url" {
 }
 
 output "web_app_url" {
-  description = "Public HTTPS URL of the hosted Crypto Lakehouse Web Dashboard on AWS App Runner."
-  value       = length(aws_apprunner_service.web_app) > 0 ? "https://${aws_apprunner_service.web_app[0].service_url}" : ""
+  description = "Public HTTP URL of the hosted Crypto Lakehouse Web Dashboard on AWS ECS + ALB."
+  value       = "http://${aws_lb.web_app.dns_name}"
 }

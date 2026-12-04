@@ -6,6 +6,13 @@ terraform {
       version = "~> 5.40"
     }
   }
+
+  backend "s3" {
+    bucket  = "crypto-lakehouse-prod-022999992091"
+    key     = "terraform/state/lakehouse.tfstate"
+    region  = "us-east-1"
+    encrypt = true
+  }
 }
 
 provider "aws" {
