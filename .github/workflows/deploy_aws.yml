@@ -61,9 +61,9 @@ jobs:
             terraform import -var="enable_ecs=false" aws_s3_bucket_lifecycle_configuration.lakehouse_lifecycle "${BUCKET}" || true
           fi
 
-      - name: Terraform Apply Base Infrastructure
+      - name: Terraform Apply Base Infrastructure & ECR
         working-directory: ${{ env.TF_WORKING_DIR }}
-        run: terraform apply -auto-approve -var="enable_ecs=false"
+        run: terraform apply -auto-approve -target=aws_ecr_repository.web_app -target=aws_ecr_lifecycle_policy.web_app_lifecycle -var="enable_ecs=false"
 
       - name: Export ECR Repository URL
         id: tf_outputs
@@ -145,6 +145,14 @@ jobs:
           fi
           if [ -n "${SECRET_ADMIN_GOOGLE_EMAILS}" ]; then
             export TF_VAR_admin_google_emails="${SECRET_ADMIN_GOOGLE_EMAILS}"
+          fi
+          if ! terraform state show 'aws_ecs_service.web_app[0]' >/dev/null 2>&1; then
+            SVC_STATUS=$(aws ecs describe-services --cluster crypto-lakehouse-cluster --services crypto-lakehouse-web --query "services[0].status" --output text 2>/dev/null || true)
+            if [ "${SVC_STATUS}" = "ACTIVE" ]; then
+              terraform import -var="enable_ecs=true" -var="web_image_tag=${{ github.sha }}" 'aws_ecs_service.web_app[0]' crypto-lakehouse-cluster/crypto-lakehouse-web || true
+            elif [ "${SVC_STATUS}" = "DRAINING" ]; then
+              aws ecs wait services-inactive --cluster crypto-lakehouse-cluster --services crypto-lakehouse-web || true
+            fi
           fi
           terraform apply -auto-approve -var="enable_ecs=true" -var="web_image_tag=${{ github.sha }}"
 
