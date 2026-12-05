@@ -73,14 +73,14 @@ export default function WebAppView({
 
             <div className="p-3.5 bg-zinc-900/60 border border-zinc-800 rounded-xl relative overflow-hidden group hover:border-zinc-700 transition-all">
               <div className="flex items-center justify-between text-zinc-400 text-[10px] uppercase font-semibold mb-1">
-                <span>Response Latency</span>
+                <span>Storage Backend</span>
                 <Clock className="w-3.5 h-3.5 text-zinc-400" />
               </div>
-              <div className="text-xl lg:text-2xl font-bold text-emerald-400 font-mono">
-                ~4.2 ms
+              <div className="text-sm lg:text-base font-bold text-emerald-400 font-mono truncate">
+                {host.minio_s3 || 'Local'}
               </div>
               <div className="text-[10px] text-zinc-400 mt-1 truncate">
-                In-Memory DuckDB + PostgreSQL
+                Postgres: {host.postgres || 'offline'}
               </div>
             </div>
 

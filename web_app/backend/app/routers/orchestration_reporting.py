@@ -272,6 +272,18 @@ def get_dag_status():
     else:
         schedule_interval = DAG_STATE["schedule_interval"]
 
+    eventbridge_connected = False
+    if _is_aws_cloud_mode():
+        try:
+            import boto3
+            events = boto3.client("events", region_name=os.getenv("AWS_REGION", "us-east-1"))
+            rule = events.describe_rule(Name="crypto-lakehouse-hourly-pipeline")
+            is_paused = rule.get("State") != "ENABLED"
+            schedule_interval = rule.get("ScheduleExpression", schedule_interval)
+            eventbridge_connected = True
+        except Exception:
+            pass
+
     tasks = []
     for t in DAG_TASKS_TEMPLATE:
         rt = STEP_RUNTIME.get(t["id"], {})
@@ -289,9 +301,10 @@ def get_dag_status():
     return {
         "dag_id": DAG_ID,
         "airflow_connected": airflow_dag is not None,
+        "eventbridge_connected": eventbridge_connected,
         "is_paused": is_paused,
         "schedule_interval": schedule_interval,
-        "status": "PAUSED" if is_paused else ("AIRFLOW_LIVE" if airflow_dag else "STANDALONE_MODE"),
+        "status": "PAUSED" if is_paused else ("AWS_EVENTBRIDGE" if eventbridge_connected else ("AIRFLOW_LIVE" if airflow_dag else "STANDALONE_MODE")),
         "total_tasks": len(tasks),
         "successful_tasks": success_count,
         "failed_tasks": failed_count,
@@ -312,6 +325,31 @@ def update_dag_schedule(req: ScheduleUpdateRequest, _admin: Dict[str, Any] = Dep
         DAG_STATE["schedule_interval"] = req.schedule_interval
 
     airflow_synced = False
+    eventbridge_synced = False
+    if _is_aws_cloud_mode():
+        try:
+            import boto3
+            events = boto3.client("events", region_name=os.getenv("AWS_REGION", "us-east-1"))
+            rule_name = "crypto-lakehouse-hourly-pipeline"
+            if req.schedule_interval:
+                rate_map = {
+                    "*/15 * * * *": "rate(15 minutes)",
+                    "@hourly": "rate(1 hour)",
+                    "0 */6 * * *": "rate(6 hours)",
+                    "@daily": "rate(1 day)",
+                }
+                expr = rate_map.get(req.schedule_interval, "rate(1 hour)")
+                events.put_rule(Name=rule_name, ScheduleExpression=expr)
+                eventbridge_synced = True
+            if req.is_paused is True:
+                events.disable_rule(Name=rule_name)
+                eventbridge_synced = True
+            elif req.is_paused is False:
+                events.enable_rule(Name=rule_name)
+                eventbridge_synced = True
+        except Exception as e:
+            logger.debug(f"EventBridge schedule sync failed: {e}")
+
     if req.is_paused is not None:
         try:
             import requests
@@ -328,6 +366,7 @@ def update_dag_schedule(req: ScheduleUpdateRequest, _admin: Dict[str, Any] = Dep
     return {
         "status": "success",
         "airflow_synced": airflow_synced,
+        "eventbridge_synced": eventbridge_synced,
         "is_paused": DAG_STATE["is_paused"],
         "schedule_interval": DAG_STATE["schedule_interval"],
         "message": (

@@ -74,7 +74,11 @@ resource "aws_iam_policy" "ecs_web_control_policy" {
           "rds:DescribeDBInstances",
           "elbv2:DescribeLoadBalancers",
           "logs:GetLogEvents",
-          "logs:DescribeLogStreams"
+          "logs:DescribeLogStreams",
+          "events:DescribeRule",
+          "events:PutRule",
+          "events:EnableRule",
+          "events:DisableRule"
         ]
         Resource = "*"
       }

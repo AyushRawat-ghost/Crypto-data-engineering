@@ -1,4 +1,5 @@
 import os
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -16,13 +17,16 @@ from app.routers.orchestration_reporting import router as orchestration_router
 from app.routers.admin_tools import router as admin_router
 from app.routers.user_portal import router as user_router
 from app.routers.auth import router as auth_router
+from app.services.lambda_speed_layer import speed_layer
 
 logger = logging.getLogger("web_app.main")
 GOLD_DB_LOCAL_PATH = Path(__file__).resolve().parent / "gold.duckdb"
+_LAST_GOLD_ETAG: str = ""
 
 
-def sync_gold_duckdb_from_s3() -> bool:
-    """Downloads gold.duckdb from AWS S3 when running in cloud mode."""
+def sync_gold_duckdb_from_s3(force: bool = False) -> bool:
+    """Downloads gold.duckdb from AWS S3 when running in cloud mode if ETag changed."""
+    global _LAST_GOLD_ETAG
     storage_backend = os.getenv("STORAGE_BACKEND", "").lower()
     if storage_backend not in ("aws", "cloud", "s3"):
         return False
@@ -31,21 +35,33 @@ def sync_gold_duckdb_from_s3() -> bool:
     key = os.getenv("GOLD_DUCKDB_S3_KEY", "gold/gold.duckdb")
     region = os.getenv("AWS_REGION", "us-east-1")
     if not bucket:
-        logger.warning("STORAGE_BACKEND=aws set but S3_BUCKET_NAME is empty; skipping DuckDB sync.")
         return False
 
     try:
         import boto3
         s3 = boto3.client("s3", region_name=region)
+        head = s3.head_object(Bucket=bucket, Key=key)
+        etag = head.get("ETag", "")
+        if not force and GOLD_DB_LOCAL_PATH.exists() and etag and etag == _LAST_GOLD_ETAG:
+            return False
+
         tmp_path = GOLD_DB_LOCAL_PATH.with_suffix(".duckdb.tmp")
-        logger.info(f"Downloading s3://{bucket}/{key} -> {GOLD_DB_LOCAL_PATH}...")
+        logger.info(f"Downloading s3://{bucket}/{key} (ETag={etag}) -> {GOLD_DB_LOCAL_PATH}...")
         s3.download_file(bucket, key, str(tmp_path))
         tmp_path.replace(GOLD_DB_LOCAL_PATH)
+        _LAST_GOLD_ETAG = etag
         logger.info("Successfully synced gold.duckdb from S3.")
         return True
     except Exception as e:
-        logger.warning(f"Could not download gold.duckdb from s3://{bucket}/{key}: {e}")
+        logger.warning(f"Could not sync gold.duckdb from s3://{bucket}/{key}: {e}")
         return False
+
+
+async def s3_gold_etag_watcher():
+    """Periodically polls S3 ETag every 60s to hot-reload updated Gold marts without restart."""
+    while True:
+        await asyncio.sleep(60)
+        await asyncio.to_thread(sync_gold_duckdb_from_s3, False)
 
 
 OBSERVABILITY_INIT_SQL = """
@@ -123,7 +139,12 @@ def init_observability_postgres_schema() -> bool:
 async def lifespan(app: FastAPI):
     sync_gold_duckdb_from_s3()
     init_observability_postgres_schema()
+    speed_task = asyncio.create_task(speed_layer.run_forever())
+    s3_watch_task = asyncio.create_task(s3_gold_etag_watcher())
     yield
+    speed_layer.running = False
+    speed_task.cancel()
+    s3_watch_task.cancel()
 
 
 app = FastAPI(

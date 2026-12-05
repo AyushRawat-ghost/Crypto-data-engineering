@@ -126,6 +126,37 @@ def get_ai_summary():
         "errors": []
     }
 
+from app.services.lambda_speed_layer import speed_layer
+
+
+@router.get("/lambda/telemetry")
+def get_lambda_telemetry():
+    """Returns real-time Lambda Architecture metrics: Batch Watermark + Speed Layer Lag."""
+    from app.routers.gold_reporting import get_duckdb_con
+    batch_watermark = None
+    batch_bars = 0
+    con = get_duckdb_con()
+    if con:
+        try:
+            row = con.execute("SELECT MAX(bucket_time), COUNT(*) FROM fct_crypto_ohlcv_1m").fetchone()
+            if row:
+                batch_watermark = row[0].isoformat() if hasattr(row[0], "isoformat") else str(row[0]) if row[0] else None
+                batch_bars = int(row[1] or 0)
+            con.close()
+        except Exception:
+            pass
+
+    return {
+        "architecture": "Lambda (Batch + Speed)",
+        "batch_layer": {
+            "watermark": batch_watermark,
+            "total_1m_bars": batch_bars,
+            "status": "ACTIVE" if batch_bars > 0 else "EMPTY",
+        },
+        "speed_layer": speed_layer.get_telemetry(),
+    }
+
+
 @router.get("/webapp/summary")
 def get_webapp_summary():
     disk = shutil.disk_usage("/")

@@ -5,6 +5,7 @@ from datetime import datetime
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 import duckdb
+from app.services.lambda_speed_layer import speed_layer
 
 logger = logging.getLogger("web_app.user_portal")
 router = APIRouter(prefix="/api/user", tags=["General User BI & Market AI"])
@@ -115,20 +116,46 @@ def get_bi_overview(symbol: str = "SOLUSDT"):
                 "high_low_spread": float(f[5] or 0)
             })
 
-        last_price = float(latest[0]) if latest else 138.45
-        vwap = float(latest[1]) if latest else 137.92
-        buy_vol = float(latest[8] or 0) if latest else 50000.0
-        total_vol = float(latest[5] or 1) if latest else 100000.0
-        buy_ratio = round(buy_vol / total_vol, 3) if total_vol > 0 else 0.5
+        speed_candles = speed_layer.get_forming_candles(symbol, interval="1m", limit=15)
+        batch_times = {c["time"] for c in formatted_candles}
+        for sc in speed_candles:
+            t_label = sc["bucket_time"][11:16] if len(sc["bucket_time"]) >= 16 else sc["bucket_time"]
+            candle_obj = {
+                "time": t_label,
+                "open": float(sc["open"]),
+                "high": float(sc["high"]),
+                "low": float(sc["low"]),
+                "close": float(sc["close"]),
+                "volume": float(sc["volume"]),
+                "vwap": float(sc["quote_volume"] / sc["volume"]) if sc["volume"] > 0 else float(sc["close"]),
+                "taker_buy": float(sc["taker_buy_volume"]),
+                "taker_sell": float(sc["taker_sell_volume"]),
+                "is_speed_layer": True,
+            }
+            if t_label in batch_times:
+                formatted_candles = [candle_obj if c["time"] == t_label else c for c in formatted_candles]
+            else:
+                formatted_candles.append(candle_obj)
+        formatted_candles = formatted_candles[-30:]
+
+        live_tick = speed_layer.latest_ticks.get(symbol.upper())
+        last_price = float(live_tick["price"]) if live_tick else (float(latest[0]) if latest else 0.0)
+        vwap = float(latest[1]) if latest else (formatted_candles[-1]["vwap"] if formatted_candles else 0.0)
+        buy_vol = float(latest[8] or 0) if latest else (formatted_candles[-1]["taker_buy"] if formatted_candles else 0.0)
+        total_vol = float(latest[5] or 0) if latest else (formatted_candles[-1]["volume"] if formatted_candles else 0.0)
+        buy_ratio = round(buy_vol / total_vol, 3) if total_vol > 0 else 0.0
 
         return {
             "symbol": symbol,
+            "data_available": bool(formatted_candles),
+            "lambda_mode": "batch+speed" if (latest and live_tick) else ("speed_only" if live_tick else ("batch_only" if latest else "offline")),
+            "speed_lag_ms": live_tick.get("lag_ms") if live_tick else None,
             "last_price": last_price,
             "vwap": vwap,
-            "volume_24h": float(summary[2] or 0) if summary else 4512000.0,
-            "trades_24h": int(summary[3] or 0) if summary else 1579108,
-            "high_24h": float(summary[0] or 0) if summary else 142.10,
-            "low_24h": float(summary[1] or 0) if summary else 133.50,
+            "volume_24h": float(summary[2] or 0) if summary else 0.0,
+            "trades_24h": int(summary[3] or 0) if summary else 0,
+            "high_24h": float(summary[0] or 0) if summary else 0.0,
+            "low_24h": float(summary[1] or 0) if summary else 0.0,
             "buy_ratio": buy_ratio,
             "candles": formatted_candles,
             "features": formatted_features

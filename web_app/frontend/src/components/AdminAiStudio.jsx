@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Cpu, 
   BrainCircuit, 
@@ -24,6 +24,14 @@ export default function AdminAiStudio() {
 
   const [inferenceResult, setInferenceResult] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [championName, setChampionName] = useState('Loading...');
+
+  useEffect(() => {
+    fetch('/api/layers/ai/summary')
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => setChampionName(d?.active_champion || 'Not Trained'))
+      .catch(() => setChampionName('Offline'));
+  }, []);
 
   const handleRunInference = async () => {
     setLoading(true);
@@ -54,7 +62,7 @@ export default function AdminAiStudio() {
               Admin AI Testing Studio
             </span>
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="text-xs text-emerald-400 font-mono">Champion Model: bilstm_solusdt_v20261123_094612.pt</span>
+            <span className="text-xs text-emerald-400 font-mono">Champion Model: {championName}</span>
           </div>
           <h2 className="text-lg font-bold text-zinc-100 mt-1">
             Real-Time Model Simulation & Feature Stress Tester

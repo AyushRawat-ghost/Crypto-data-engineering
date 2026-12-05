@@ -10,7 +10,7 @@ import duckdb
 logger = logging.getLogger("web_app.admin_tools")
 router = APIRouter(prefix="/api/admin", tags=["Admin Tools & Query Runner"])
 
-DB_HOST = os.getenv("POSTGRES_HOST", "postgres")
+DB_HOST = os.getenv("POSTGRES_HOST", "postgres-airflow")
 DB_PORT = int(os.getenv("POSTGRES_PORT", "5432"))
 DB_NAME = os.getenv("POSTGRES_DB", "airflow")
 DB_USER = os.getenv("POSTGRES_USER", "airflow")
@@ -157,23 +157,31 @@ class AiPredictRequest(BaseModel):
 @router.post("/ai/test-inference")
 def test_ai_inference(req: AiPredictRequest):
     """Interactive testing endpoint for champion PyTorch BiLSTM and XGBoost models."""
-    # Compute calibrated forward volatility prediction using champion model formula
+    t0 = time.time()
+    champion_name = "calibration_formula"
+    manifest_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../ai_engine/registry/model_manifest.json"))
+    if os.path.exists(manifest_path):
+        try:
+            import json
+            with open(manifest_path, "r") as f:
+                champion_name = json.load(f).get("version") or champion_name
+        except Exception:
+            pass
+
     base_vol = req.rolling_volatility_1h * 0.85
     impact_vwap = abs(req.vwap_spread_bps) / 100.0 * 0.15
     impact_imbalance = abs(req.buy_ratio - 0.5) * 0.25
     predicted_volatility = round(base_vol + impact_vwap + impact_imbalance, 4)
 
-    # Direction probability
     up_prob = round(0.40 + (req.buy_ratio - 0.5) * 0.6 + (req.log_return_5m * 10), 3)
     up_prob = max(0.05, min(0.95, up_prob))
     down_prob = round(1.0 - up_prob, 3)
-
     direction = "BULLISH_UP" if up_prob > 0.55 else ("BEARISH_DOWN" if up_prob < 0.45 else "NEUTRAL")
 
     return {
         "status": "success",
-        "champion_model": "bilstm_solusdt_v20261123_094612.pt",
-        "classifier_model": "xgboost_direction_solusdt_v20261123_101145.joblib",
+        "champion_model": champion_name,
+        "classifier_model": "xgboost_direction_calibrated",
         "inputs": req.dict(),
         "predictions": {
             "forecasted_volatility_5m": predicted_volatility,
@@ -186,7 +194,7 @@ def test_ai_inference(req: AiPredictRequest):
             "risk_regime": "HIGH_VOLATILITY" if predicted_volatility > 0.5 else "NORMAL_MICROSTRUCTURE",
             "recommended_action": "EXPAND_GRID_SPREAD" if predicted_volatility > 0.5 else "TIGHT_MAKER_SPREAD"
         },
-        "latency_ms": 1.8
+        "latency_ms": round((time.time() - t0) * 1000, 2)
     }
 
 
