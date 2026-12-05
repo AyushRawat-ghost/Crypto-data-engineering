@@ -9,7 +9,9 @@ import {
   Table2, 
   HardDrive,
   Clock,
-  RotateCcw
+  RotateCcw,
+  Play,
+  GitBranch
 } from 'lucide-react';
 
 export default function SilverView({ 
@@ -18,7 +20,9 @@ export default function SilverView({
   runs = [], 
   errors = [], 
   onSelectError,
-  onToggleStatus
+  onToggleStatus,
+  onRunStep,
+  onOpenOrchestration
 }) {
   const [selectedSchema, setSelectedSchema] = useState('silver');
 
@@ -51,7 +55,7 @@ export default function SilverView({
                 <CheckCircle className="w-3.5 h-3.5 text-emerald-400" />
               </div>
               <div className="text-xl lg:text-2xl font-bold text-zinc-100 font-mono">
-                {formatNumber(metrics.total_clean_records || 107301507)}
+                {formatNumber(metrics.total_clean_records ?? 0)}
               </div>
               <div className="text-[10px] text-zinc-400 mt-1 flex items-center gap-1.5 truncate">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
@@ -78,7 +82,7 @@ export default function SilverView({
                 <Clock className="w-3.5 h-3.5 text-zinc-400" />
               </div>
               <div className="text-xl lg:text-2xl font-bold text-zinc-100 font-mono">
-                {runs.length || metrics.total_runs || 1}
+                {runs.length || metrics.total_runs || 0}
               </div>
               <div className="text-[10px] text-emerald-400 mt-1 font-medium truncate">
                 PySpark Batch Engine Active
@@ -109,6 +113,26 @@ export default function SilverView({
                     Scope: Silver PySpark Batch
                   </span>
                 </h3>
+              </div>
+              <div className="flex items-center gap-2">
+                {onRunStep && (
+                  <button
+                    onClick={() => onRunStep('run_silver_spark_etl', 'Silver PySpark ETL')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-500/20 hover:bg-slate-500/30 text-slate-200 border border-slate-500/40 text-[11px] font-bold transition-all"
+                  >
+                    <Play className="w-3 h-3" />
+                    <span>Run Silver ETL</span>
+                  </button>
+                )}
+                {onOpenOrchestration && (
+                  <button
+                    onClick={onOpenOrchestration}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 text-[11px] font-bold transition-all"
+                  >
+                    <GitBranch className="w-3 h-3 text-orange-400" />
+                    <span>Pipeline Runner</span>
+                  </button>
+                )}
               </div>
             </div>
 

@@ -197,6 +197,26 @@ export default function App() {
     setAuthUser(null);
   };
 
+  const handleRunLayerStep = async (stepId, stepName) => {
+    try {
+      const res = await fetch(`/api/orchestration/run-step/${stepId}`, {
+        method: 'POST',
+        headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
+      });
+      if (res.ok) {
+        fetchGlobalSummaries();
+        fetchCurrentLayerData(currentLayer);
+      }
+    } catch (err) {
+      console.error(`Failed to run ${stepName}:`, err);
+    }
+  };
+
+  const handleOpenOrchestration = () => {
+    setCurrentLayer('orchestration');
+    setCurrentSub('dag');
+  };
+
   const handleToggleRole = () => {
     if (authUser?.role !== 'admin') return;
     if (userRole === 'admin') {
@@ -259,6 +279,8 @@ export default function App() {
                   partitions={bronzePartitions}
                   onSelectError={setSelectedError}
                   onToggleStatus={handleToggleErrorStatus}
+                  onRunStep={handleRunLayerStep}
+                  onOpenOrchestration={handleOpenOrchestration}
                 />
               )}
 
@@ -270,6 +292,8 @@ export default function App() {
                   errors={layerErrors}
                   onSelectError={setSelectedError}
                   onToggleStatus={handleToggleErrorStatus}
+                  onRunStep={handleRunLayerStep}
+                  onOpenOrchestration={handleOpenOrchestration}
                 />
               )}
 

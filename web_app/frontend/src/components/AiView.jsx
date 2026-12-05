@@ -21,8 +21,9 @@ export default function AiView({
   onToggleStatus
 }) {
   const models = data?.models || [];
-  const testSuite = data?.test_suite || { total_tests: 17, passed: 17, failed: 0, status: "100% PASSING" };
-  const championVersion = data?.active_champion || "v20261123_094612";
+  const testSuite = data?.test_suite || { total_tests: 0, passed: 0, failed: 0, status: "Offline" };
+  const championVersion = data?.active_champion || "Not Trained";
+  const championIc = models[0]?.metrics?.ic ?? 0;
 
   const unresolvedCount = errors.filter(e => !e.resolved).length;
   const resolvedCount = errors.filter(e => e.resolved).length;
@@ -54,7 +55,7 @@ export default function AiView({
                 <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
               </div>
               <div className="text-xl lg:text-2xl font-bold text-emerald-400 font-mono">
-                1.0000
+                {Number(championIc).toFixed(4)}
               </div>
               <div className="text-[10px] text-zinc-400 mt-1 truncate">
                 Information Coefficient (Correlation)

@@ -136,7 +136,17 @@ jobs:
 
       - name: Deploy AWS ECS Fargate Service
         working-directory: ${{ env.TF_WORKING_DIR }}
-        run: terraform apply -auto-approve -var="enable_ecs=true" -var="web_image_tag=${{ github.sha }}"
+        env:
+          SECRET_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          SECRET_ADMIN_GOOGLE_EMAILS: ${{ secrets.ADMIN_GOOGLE_EMAILS }}
+        run: |
+          if [ -n "${SECRET_GOOGLE_CLIENT_ID}" ]; then
+            export TF_VAR_google_client_id="${SECRET_GOOGLE_CLIENT_ID}"
+          fi
+          if [ -n "${SECRET_ADMIN_GOOGLE_EMAILS}" ]; then
+            export TF_VAR_admin_google_emails="${SECRET_ADMIN_GOOGLE_EMAILS}"
+          fi
+          terraform apply -auto-approve -var="enable_ecs=true" -var="web_image_tag=${{ github.sha }}"
 
       - name: Publish Live Website URL
         working-directory: ${{ env.TF_WORKING_DIR }}

@@ -23,14 +23,14 @@ export default function GoldView({
 }) {
   const metrics = data?.metrics || {};
   const dbtHealth = data?.dbt_health || {
-    status: "HEALTHY",
-    last_run_status: "SUCCESS",
-    duration_seconds: 106.09,
-    models_built: 8,
-    models_passed: 8,
-    invariants_passed: 1,
-    trades_processed: 107301507,
-    engine: "dbt-duckdb (threads: 1)"
+    status: "OFFLINE",
+    last_run_status: "N/A",
+    duration_seconds: 0,
+    models_built: 0,
+    models_passed: 0,
+    invariants_passed: 0,
+    trades_processed: 0,
+    engine: "dbt-duckdb"
   };
 
   const [selectedInterval, setSelectedInterval] = useState('1m');

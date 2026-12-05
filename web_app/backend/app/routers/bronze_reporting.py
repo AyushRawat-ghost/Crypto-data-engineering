@@ -63,11 +63,44 @@ class PartitionMetricResponse(BaseModel):
     storage_size_bytes: int
     last_sync_at: datetime
 
+def _get_s3_bronze_partition_count() -> int:
+    if os.getenv("STORAGE_BACKEND", "").lower() not in ("aws", "cloud", "s3"):
+        return 0
+    bucket = os.getenv("S3_BUCKET_NAME", "")
+    if not bucket:
+        return 0
+    try:
+        import boto3
+        s3 = boto3.client("s3", region_name=os.getenv("AWS_REGION", "us-east-1"))
+        resp = s3.list_objects_v2(Bucket=bucket, Prefix="bronze/crypto_trades/", Delimiter="/")
+        prefixes = resp.get("CommonPrefixes", [])
+        return len(prefixes)
+    except Exception:
+        return 0
+
+
 @router.get("/summary")
 def get_bronze_summary():
     """Returns high-level KPI and health metrics for the Bronze Layer."""
+    conn = get_db()
+    if conn is None:
+        s3_parts = _get_s3_bronze_partition_count()
+        return {
+            "status": "offline",
+            "runs": {
+                "total_runs": 0,
+                "total_records_ingested": 0,
+                "successful_runs": 0,
+                "failed_runs": 0,
+                "running_runs": 0,
+            },
+            "errors": {"total_errors": 0, "unresolved_errors": 0, "fatal_errors": 0},
+            "partitions": {"total_partitions": s3_parts, "total_partition_rows": 0},
+            "symbol_sync": [],
+        }
+
     try:
-        with get_db() as conn:
+        with conn:
             with conn.cursor() as cur:
                 cur.execute("""
                     SELECT 

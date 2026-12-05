@@ -23,11 +23,14 @@ USER_PASSWORD = os.getenv("USER_PASSWORD", "user123")
 # Comma-separated list of Google account emails granted Admin role
 ADMIN_GOOGLE_EMAILS = {
     e.strip().lower()
-    for e in os.getenv("ADMIN_GOOGLE_EMAILS", ADMIN_EMAIL).split(",")
+    for e in os.getenv("ADMIN_GOOGLE_EMAILS", "ayush6342ily@gmail.com").split(",")
     if e.strip()
 }
 
-GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
+GOOGLE_CLIENT_ID = os.getenv(
+    "GOOGLE_CLIENT_ID",
+    "166115441863-1m998i7uqdlvrgg5f314tkoo4glkqpbe.apps.googleusercontent.com",
+)
 COGNITO_DOMAIN = os.getenv("COGNITO_DOMAIN", "")
 COGNITO_CLIENT_ID = os.getenv("COGNITO_CLIENT_ID", "")
 

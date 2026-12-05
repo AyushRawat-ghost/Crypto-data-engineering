@@ -197,7 +197,9 @@ resource "aws_ecs_task_definition" "web_app" {
         [
           { name = "STORAGE_BACKEND", value = "aws" },
           { name = "S3_BUCKET_NAME", value = aws_s3_bucket.lakehouse.id },
-          { name = "AWS_REGION", value = var.aws_region }
+          { name = "AWS_REGION", value = var.aws_region },
+          { name = "GOOGLE_CLIENT_ID", value = var.google_client_id },
+          { name = "ADMIN_GOOGLE_EMAILS", value = var.admin_google_emails }
         ],
         var.enable_rds ? [
           { name = "POSTGRES_HOST", value = aws_db_instance.observability[0].address },

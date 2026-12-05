@@ -64,3 +64,15 @@ variable "rds_password" {
   sensitive   = true
   default     = "ChangeMeInProd123!"
 }
+
+variable "google_client_id" {
+  description = "Google OAuth 2.0 Client ID for Sign in with Google."
+  type        = string
+  default     = "166115441863-1m998i7uqdlvrgg5f314tkoo4glkqpbe.apps.googleusercontent.com"
+}
+
+variable "admin_google_emails" {
+  description = "Comma-separated Google email addresses granted Admin access."
+  type        = string
+  default     = "ayush6342ily@gmail.com"
+}
