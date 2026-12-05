@@ -1,0 +1,42 @@
+# =============================================================================
+# Production Data Engineering & AI Worker Dockerfile (AWS ECS Fargate)
+# Runs PySpark, Delta Lake, dbt-duckdb, Cold Path Ingestion & AI Training
+# =============================================================================
+
+FROM python:3.11-slim-bookworm
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    openjdk-17-jre-headless \
+    curl \
+    procps \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+ENV PATH="${JAVA_HOME}/bin:${PATH}"
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONPATH=/workspace
+
+WORKDIR /workspace
+
+RUN pip install --no-cache-dir \
+    pyspark==3.5.1 \
+    delta-spark==3.2.0 \
+    duckdb \
+    "dbt-duckdb>=1.10.0" \
+    boto3 \
+    psycopg2-binary \
+    requests \
+    pandas \
+    numpy \
+    scikit-learn \
+    xgboost \
+    mlflow \
+    pydantic \
+    pydantic-settings
+
+RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+
+COPY data_engineering/ /workspace/data_engineering/
+COPY ai_engine/ /workspace/ai_engine/
+
+ENTRYPOINT ["python", "/workspace/data_engineering/scripts/cloud_worker_entry.py"]

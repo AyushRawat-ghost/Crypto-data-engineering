@@ -199,7 +199,14 @@ resource "aws_ecs_task_definition" "web_app" {
           { name = "S3_BUCKET_NAME", value = aws_s3_bucket.lakehouse.id },
           { name = "AWS_REGION", value = var.aws_region },
           { name = "GOOGLE_CLIENT_ID", value = var.google_client_id },
-          { name = "ADMIN_GOOGLE_EMAILS", value = var.admin_google_emails }
+          { name = "ADMIN_GOOGLE_EMAILS", value = var.admin_google_emails },
+          { name = "ECS_CLUSTER", value = aws_ecs_cluster.main.name },
+          { name = "DE_WORKER_TASK_DEF", value = "crypto-lakehouse-de-worker" },
+          { name = "ECS_SUBNETS", value = join(",", data.aws_subnets.default.ids) },
+          { name = "ECS_SECURITY_GROUPS", value = aws_security_group.ecs_tasks_sg.id },
+          { name = "DE_WORKER_LOG_GROUP", value = aws_cloudwatch_log_group.de_worker.name },
+          { name = "ALB_NAME", value = aws_lb.web_app.name },
+          { name = "RDS_INSTANCE_ID", value = var.enable_rds ? aws_db_instance.observability[0].id : "" }
         ],
         var.enable_rds ? [
           { name = "POSTGRES_HOST", value = aws_db_instance.observability[0].address },

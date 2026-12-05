@@ -88,15 +88,15 @@ export default function Header({
             {isAdmin ? (
               <>
                 <Shield className="w-3.5 h-3.5 text-amber-400" />
-                <span>👑 ADMIN VIEW</span>
+                <span>👑 ADMIN</span>
                 <span className="hidden sm:inline text-[10px] text-amber-400/80 font-normal">
-                  (Preview User)
+                  (Debug User View)
                 </span>
               </>
             ) : (
               <>
                 <User className="w-3.5 h-3.5 text-emerald-400" />
-                <span>👤 USER PREVIEW</span>
+                <span>👤 DEBUG USER VIEW</span>
                 <span className="hidden sm:inline text-[10px] text-emerald-400/80 font-normal">
                   (Back to Admin)
                 </span>

@@ -48,9 +48,81 @@ def sync_gold_duckdb_from_s3() -> bool:
         return False
 
 
+OBSERVABILITY_INIT_SQL = """
+CREATE SCHEMA IF NOT EXISTS observability;
+CREATE TABLE IF NOT EXISTS observability.bronze_pipeline_runs (
+    run_id VARCHAR(64) PRIMARY KEY,
+    pipeline_type VARCHAR(32) NOT NULL,
+    symbol VARCHAR(16) NOT NULL,
+    target_partition VARCHAR(32),
+    status VARCHAR(16) NOT NULL,
+    records_ingested BIGINT DEFAULT 0,
+    bytes_processed BIGINT DEFAULT 0,
+    started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    finished_at TIMESTAMPTZ,
+    duration_seconds INTEGER,
+    error_summary TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS observability.bronze_error_logs (
+    error_id SERIAL PRIMARY KEY,
+    run_id VARCHAR(64) REFERENCES observability.bronze_pipeline_runs(run_id) ON DELETE SET NULL,
+    timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    component VARCHAR(64) NOT NULL,
+    symbol VARCHAR(16),
+    severity VARCHAR(16) NOT NULL,
+    error_type VARCHAR(64) NOT NULL,
+    error_message TEXT NOT NULL,
+    stack_trace TEXT,
+    context_data JSONB DEFAULT '{}'::jsonb,
+    is_resolved BOOLEAN DEFAULT FALSE,
+    resolved_at TIMESTAMPTZ,
+    resolved_by VARCHAR(64),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS observability.bronze_partition_metrics (
+    trade_date DATE NOT NULL,
+    symbol VARCHAR(16) NOT NULL,
+    source VARCHAR(32) NOT NULL,
+    row_count BIGINT DEFAULT 0,
+    file_count INTEGER DEFAULT 0,
+    storage_size_bytes BIGINT DEFAULT 0,
+    last_sync_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (trade_date, symbol, source)
+);
+"""
+
+
+def init_observability_postgres_schema() -> bool:
+    """Ensures observability schema & tables exist when PostgreSQL/RDS is reachable."""
+    host = os.getenv("POSTGRES_HOST", "")
+    if not host:
+        return False
+    try:
+        import psycopg2
+        conn = psycopg2.connect(
+            host=host,
+            port=int(os.getenv("POSTGRES_PORT", "5432")),
+            dbname=os.getenv("POSTGRES_DB", "airflow"),
+            user=os.getenv("POSTGRES_USER", "airflow"),
+            password=os.getenv("POSTGRES_PASSWORD", "airflow"),
+            connect_timeout=3,
+        )
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute(OBSERVABILITY_INIT_SQL)
+        conn.close()
+        logger.info("PostgreSQL observability schema initialized.")
+        return True
+    except Exception as e:
+        logger.debug(f"PostgreSQL schema init skipped (offline): {e}")
+        return False
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     sync_gold_duckdb_from_s3()
+    init_observability_postgres_schema()
     yield
 
 
@@ -103,10 +175,28 @@ def serve_dashboard():
 
 @app.get("/health")
 def health_check():
+    pg_ok = False
+    pg_host = os.getenv("POSTGRES_HOST", "")
+    if pg_host:
+        try:
+            import psycopg2
+            conn = psycopg2.connect(
+                host=pg_host,
+                port=int(os.getenv("POSTGRES_PORT", "5432")),
+                dbname=os.getenv("POSTGRES_DB", "airflow"),
+                user=os.getenv("POSTGRES_USER", "airflow"),
+                password=os.getenv("POSTGRES_PASSWORD", "airflow"),
+                connect_timeout=2,
+            )
+            conn.close()
+            pg_ok = True
+        except Exception:
+            pass
     return {
         "status": "healthy",
         "service": "crypto-lakehouse-backend",
         "observability": "active",
         "storage": os.getenv("STORAGE_BACKEND", "local"),
-        "gold_db": "loaded" if GOLD_DB_LOCAL_PATH.exists() else "missing"
+        "gold_db": "loaded" if GOLD_DB_LOCAL_PATH.exists() else "missing",
+        "postgres": "connected" if pg_ok else "offline"
     }

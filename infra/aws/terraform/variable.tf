@@ -55,7 +55,7 @@ variable "web_image_tag" {
 variable "enable_rds" {
   description = "Whether to provision an AWS RDS PostgreSQL instance for cloud observability telemetry."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "rds_password" {

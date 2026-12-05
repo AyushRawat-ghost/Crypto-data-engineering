@@ -3,6 +3,7 @@ import {
   GitBranch,
   Play,
   Pause,
+  Square,
   CheckCircle2,
   Clock,
   Sparkles,
@@ -11,7 +12,9 @@ import {
   ChevronUp,
   ArrowRight,
   CalendarClock,
-  AlertCircle
+  Calendar,
+  AlertCircle,
+  Download
 } from 'lucide-react';
 
 const CRON_OPTIONS = [
@@ -32,6 +35,14 @@ export default function OrchestrationView({ authToken = '' }) {
   const [scheduleInput, setScheduleInput] = useState('@hourly');
   const [savingSchedule, setSavingSchedule] = useState(false);
 
+  // Cold Path & Date Filter Micromanagement state
+  const [coldSymbols, setColdSymbols] = useState(['BTCUSDT', 'ETHUSDT', 'SOLUSDT']);
+  const [coldStartMonth, setColdStartMonth] = useState('2025-01');
+  const [coldEndMonth, setColdEndMonth] = useState('2025-02');
+  const [coldStatus, setColdStatus] = useState({ running: false, logs: [] });
+  const [coldBusy, setColdBusy] = useState(false);
+  const [stepDateFilter, setStepDateFilter] = useState('');
+
   const authHeaders = authToken
     ? { Authorization: `Bearer ${authToken}`, 'Content-Type': 'application/json' }
     : { 'Content-Type': 'application/json' };
@@ -51,9 +62,78 @@ export default function OrchestrationView({ authToken = '' }) {
     }
   };
 
+  const fetchColdStatus = async () => {
+    try {
+      const res = await fetch('/api/orchestration/cold-path/status');
+      if (res.ok) {
+        const json = await res.json();
+        setColdStatus(json);
+      }
+    } catch (e) {
+      console.error('Failed to fetch cold path status:', e);
+    }
+  };
+
   useEffect(() => {
     fetchDag();
+    fetchColdStatus();
   }, []);
+
+  useEffect(() => {
+    if (!coldStatus.running) return;
+    const timer = setInterval(fetchColdStatus, 3000);
+    return () => clearInterval(timer);
+  }, [coldStatus.running]);
+
+  const toggleColdSymbol = (sym) => {
+    setColdSymbols(prev =>
+      prev.includes(sym) ? prev.filter(s => s !== sym) : [...prev, sym]
+    );
+  };
+
+  const handleStartColdPath = async () => {
+    setColdBusy(true);
+    setShowConsole(true);
+    try {
+      const res = await fetch('/api/orchestration/cold-path/start', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          symbols: coldSymbols.length ? coldSymbols : ['BTCUSDT'],
+          start_month: coldStartMonth,
+          end_month: coldEndMonth,
+        }),
+      });
+      const json = await res.json();
+      if (res.ok) {
+        await fetchColdStatus();
+      } else {
+        setStepLogs({
+          title: 'Cold Path Ingestion Error',
+          logs: [`[ERROR] ${json.detail || 'Could not start Cold Path ingestion'}`],
+        });
+      }
+    } catch (e) {
+      console.error('Failed to start cold path:', e);
+    } finally {
+      setColdBusy(false);
+    }
+  };
+
+  const handleStopColdPath = async () => {
+    setColdBusy(true);
+    try {
+      await fetch('/api/orchestration/cold-path/stop', {
+        method: 'POST',
+        headers: authHeaders,
+      });
+      await fetchColdStatus();
+    } catch (e) {
+      console.error('Failed to stop cold path:', e);
+    } finally {
+      setColdBusy(false);
+    }
+  };
 
   const handleTogglePause = async () => {
     setSavingSchedule(true);
@@ -138,6 +218,7 @@ export default function OrchestrationView({ authToken = '' }) {
       const res = await fetch(`/api/orchestration/run-step/${stepId}`, {
         method: 'POST',
         headers: authHeaders,
+        body: JSON.stringify({ trade_date: stepDateFilter || null }),
       });
       const json = await res.json();
       if (res.ok) {
@@ -267,16 +348,130 @@ export default function OrchestrationView({ authToken = '' }) {
         </button>
       </div>
 
+      {/* Cold Path Ingestion Micromanager (Date Range & Start/Stop) */}
+      <div className="bg-zinc-900/60 border border-amber-500/30 rounded-xl p-5 shadow-xl space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-zinc-800 pb-3">
+          <div>
+            <h3 className="text-xs font-bold text-zinc-100 flex items-center gap-2">
+              <Download className="w-4 h-4 text-amber-400" />
+              <span>Cold Path Ingestion Micromanager (Date Range & Start / Stop)</span>
+              <span className={`px-2 py-0.5 rounded text-[9px] font-mono font-bold border ${
+                coldStatus.running
+                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 animate-pulse'
+                  : 'bg-zinc-800 text-zinc-400 border-zinc-700'
+              }`}>
+                {coldStatus.running ? `RUNNING (PID ${coldStatus.pid})` : 'IDLE'}
+              </span>
+            </h3>
+            <p className="text-[11px] text-zinc-400 mt-0.5">
+              Download & ingest historical Binance archives into Bronze Delta for a specific month range and symbol set
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleStartColdPath}
+              disabled={coldBusy || coldStatus.running}
+              className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-zinc-950 font-bold text-xs rounded-lg inline-flex items-center gap-1.5 transition-colors"
+            >
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>Start Cold Path</span>
+            </button>
+            <button
+              onClick={handleStopColdPath}
+              disabled={coldBusy || !coldStatus.running}
+              className="px-3.5 py-2 bg-rose-600/20 hover:bg-rose-600/30 disabled:opacity-40 text-rose-300 border border-rose-500/40 font-bold text-xs rounded-lg inline-flex items-center gap-1.5 transition-colors"
+            >
+              <Square className="w-3.5 h-3.5 fill-current" />
+              <span>Stop</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+          <div>
+            <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1.5">Symbols</label>
+            <div className="flex flex-wrap gap-2">
+              {['BTCUSDT', 'ETHUSDT', 'SOLUSDT'].map(sym => {
+                const active = coldSymbols.includes(sym);
+                return (
+                  <button
+                    key={sym}
+                    type="button"
+                    onClick={() => toggleColdSymbol(sym)}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-bold border transition-colors ${
+                      active
+                        ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
+                        : 'bg-zinc-950 border-zinc-800 text-zinc-500 hover:text-zinc-300'
+                    }`}
+                  >
+                    {sym}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1.5">Start Month (YYYY-MM)</label>
+            <input
+              type="month"
+              value={coldStartMonth}
+              onChange={(e) => setColdStartMonth(e.target.value)}
+              className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-lg text-xs font-mono text-zinc-200 focus:outline-none focus:border-amber-500/50"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1.5">End Month (YYYY-MM)</label>
+            <input
+              type="month"
+              value={coldEndMonth}
+              onChange={(e) => setColdEndMonth(e.target.value)}
+              className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-lg text-xs font-mono text-zinc-200 focus:outline-none focus:border-amber-500/50"
+            />
+          </div>
+        </div>
+
+        {coldStatus.logs?.length > 0 && (
+          <div className="p-3 bg-zinc-950 border border-zinc-800 rounded-lg font-mono text-[11px] text-zinc-300 max-h-40 overflow-y-auto space-y-1">
+            {coldStatus.logs.slice(-20).map((line, idx) => (
+              <div key={idx} className="truncate">{line}</div>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* Visual Pipeline Flow Graph */}
       <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-5 shadow-xl">
-        <div className="mb-4 border-b border-zinc-800 pb-3">
-          <h3 className="text-xs font-bold text-zinc-100 flex items-center gap-2">
-            <GitBranch className="w-4 h-4 text-orange-400" />
-            <span>Visual Medallion Pipeline Graph (Run Full or Individual Layers)</span>
-          </h3>
-          <p className="text-[11px] text-zinc-400 mt-0.5">
-            Click <b>Run Step</b> on any node below to execute and audit that layer independently
-          </p>
+        <div className="mb-4 border-b border-zinc-800 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-xs font-bold text-zinc-100 flex items-center gap-2">
+              <GitBranch className="w-4 h-4 text-orange-400" />
+              <span>Visual Medallion Pipeline Graph (Run Full or Individual Layers)</span>
+            </h3>
+            <p className="text-[11px] text-zinc-400 mt-0.5">
+              Click <b>Run Step</b> on any node below to execute and audit that layer independently
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Calendar className="w-3.5 h-3.5 text-zinc-400" />
+            <input
+              type="date"
+              value={stepDateFilter}
+              onChange={(e) => setStepDateFilter(e.target.value)}
+              title="Optional trade_date filter for Gold dbt / step runs"
+              className="px-2.5 py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg text-xs font-mono text-zinc-200 focus:outline-none focus:border-orange-500/50"
+            />
+            {stepDateFilter && (
+              <button
+                onClick={() => setStepDateFilter('')}
+                className="text-[10px] font-mono text-zinc-400 hover:text-zinc-200 px-2 py-1 rounded bg-zinc-800"
+              >
+                Clear
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Visual Connected Flow Strip */}

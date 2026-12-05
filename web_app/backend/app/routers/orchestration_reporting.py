@@ -1,12 +1,15 @@
 import os
+import sys
 import json
 import time
+import threading
 import logging
 import subprocess
+from collections import deque
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from datetime import datetime
-from fastapi import APIRouter, HTTPException, Path as ApiPath, Depends
+from fastapi import APIRouter, HTTPException, Path as ApiPath, Body, Depends
 from pydantic import BaseModel
 from app.routers.auth import require_admin
 
@@ -96,11 +99,38 @@ DAG_TASKS_TEMPLATE = [
 ]
 
 STEP_RUNTIME: Dict[str, Dict[str, Any]] = {}
+ACTIVE_STEPS_LOCK = threading.Lock()
+ACTIVE_STEPS: set = set()
 
 
 class ScheduleUpdateRequest(BaseModel):
     is_paused: Optional[bool] = None
     schedule_interval: Optional[str] = None
+
+
+class ColdPathStartRequest(BaseModel):
+    symbols: List[str] = ["BTCUSDT", "ETHUSDT", "SOLUSDT"]
+    start_month: str
+    end_month: str
+    keep_raw: bool = False
+
+
+class StepRunRequest(BaseModel):
+    trade_date: Optional[str] = None
+
+
+COLD_PATH_STATE: Dict[str, Any] = {
+    "process": None,
+    "running": False,
+    "pid": None,
+    "symbols": [],
+    "start_month": None,
+    "end_month": None,
+    "started_at": None,
+    "ended_at": None,
+    "exit_code": None,
+    "logs": deque(maxlen=150),
+}
 
 
 def _get_pg_conn():
@@ -307,14 +337,114 @@ def update_dag_schedule(req: ScheduleUpdateRequest, _admin: Dict[str, Any] = Dep
     }
 
 
+def _is_aws_cloud_mode() -> bool:
+    return os.getenv("STORAGE_BACKEND", "").lower() in ("aws", "cloud", "s3") and bool(os.getenv("DE_WORKER_TASK_DEF"))
+
+
+def _launch_aws_ecs_worker(command_args: List[str]) -> Dict[str, Any]:
+    import boto3
+    region = os.getenv("AWS_REGION", "us-east-1")
+    cluster = os.getenv("ECS_CLUSTER", "crypto-lakehouse-cluster")
+    task_def = os.getenv("DE_WORKER_TASK_DEF", "crypto-lakehouse-de-worker")
+    subnets = [s.strip() for s in os.getenv("ECS_SUBNETS", "").split(",") if s.strip()]
+    sgs = [s.strip() for s in os.getenv("ECS_SECURITY_GROUPS", "").split(",") if s.strip()]
+
+    ecs = boto3.client("ecs", region_name=region)
+    resp = ecs.run_task(
+        cluster=cluster,
+        taskDefinition=task_def,
+        launchType="FARGATE",
+        networkConfiguration={
+            "awsvpcConfiguration": {
+                "subnets": subnets,
+                "securityGroups": sgs,
+                "assignPublicIp": "ENABLED",
+            }
+        },
+        overrides={
+            "containerOverrides": [
+                {
+                    "name": "crypto-lakehouse-de-worker",
+                    "command": command_args,
+                }
+            ]
+        },
+    )
+    failures = resp.get("failures", [])
+    if failures:
+        raise HTTPException(status_code=500, detail=f"AWS ECS RunTask failed: {failures}")
+    task_arn = resp["tasks"][0]["taskArn"]
+    task_id = task_arn.split("/")[-1]
+    return {"task_arn": task_arn, "task_id": task_id, "cluster": cluster}
+
+
+def _fetch_cloudwatch_logs(task_id: str, limit: int = 30) -> List[str]:
+    try:
+        import boto3
+        logs_client = boto3.client("logs", region_name=os.getenv("AWS_REGION", "us-east-1"))
+        log_group = os.getenv("DE_WORKER_LOG_GROUP", "/ecs/crypto-lakehouse-de-worker")
+        stream_name = f"ecs/crypto-lakehouse-de-worker/{task_id}"
+        resp = logs_client.get_log_events(
+            logGroupName=log_group,
+            logStreamName=stream_name,
+            limit=limit,
+            startFromHead=False,
+        )
+        return [e.get("message", "") for e in resp.get("events", [])]
+    except Exception:
+        return []
+
+
+def _has_active_run(pipeline_like: Optional[str] = None) -> Optional[str]:
+    """Checks Postgres observability for any currently RUNNING pipeline so runs never overlap."""
+    conn = _get_pg_conn()
+    if not conn:
+        return None
+    try:
+        with conn.cursor() as cur:
+            if pipeline_like:
+                cur.execute(
+                    "SELECT run_id FROM observability.bronze_pipeline_runs WHERE status = 'RUNNING' AND pipeline_type LIKE %s LIMIT 1;",
+                    (pipeline_like,),
+                )
+            else:
+                cur.execute(
+                    "SELECT run_id FROM observability.bronze_pipeline_runs WHERE status = 'RUNNING' LIMIT 1;"
+                )
+            row = cur.fetchone()
+        conn.close()
+        return row["run_id"] if row else None
+    except Exception:
+        return None
+
+
 @router.post("/trigger")
 def trigger_dag_run(_admin: Dict[str, Any] = Depends(require_admin)):
     """Triggers an end-to-end Airflow DAG run when Airflow is reachable, or records an orchestrated trigger."""
     now_str = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
     gold_counts = _get_live_gold_counts()
 
+    active_run = _has_active_run()
+    if active_run:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot start new DAG run: pipeline run '{active_run}' is already RUNNING.",
+        )
+
     try:
         import requests
+        active_resp = requests.get(
+            f"{AIRFLOW_API_URL}/dags/{DAG_ID}/dagRuns",
+            params={"state": ["running", "queued"], "limit": 1},
+            auth=(AIRFLOW_USER, AIRFLOW_PASSWORD),
+            timeout=3,
+        )
+        if active_resp.status_code == 200 and active_resp.json().get("dag_runs"):
+            existing_id = active_resp.json()["dag_runs"][0].get("dag_run_id")
+            raise HTTPException(
+                status_code=409,
+                detail=f"Airflow DAG '{DAG_ID}' already has an active run '{existing_id}'.",
+            )
         r = requests.post(
             f"{AIRFLOW_API_URL}/dags/{DAG_ID}/dagRuns",
             auth=(AIRFLOW_USER, AIRFLOW_PASSWORD),
@@ -338,6 +468,22 @@ def trigger_dag_run(_admin: Dict[str, Any] = Depends(require_admin)):
     except Exception:
         pass
 
+    if _is_aws_cloud_mode():
+        ecs_info = _launch_aws_ecs_worker(["--task", "full_pipeline"])
+        log_run_to_postgres("FULL_DAG_ORCHESTRATION", gold_counts["total_trades"], 1, status="RUNNING")
+        return {
+            "status": "success",
+            "mode": "aws_ecs_fargate",
+            "message": f"Launched real AWS ECS Fargate Full Pipeline task '{ecs_info['task_id']}'",
+            "run": {
+                "run_id": f"ecs_{ecs_info['task_id']}",
+                "state": "RUNNING",
+                "execution_date": now_str,
+                "duration": "running on AWS",
+                "trades_processed": f"{gold_counts['total_trades']:,} trades",
+            },
+        }
+
     new_run_id = f"manual_ui_trigger__{now_str}"
     log_run_to_postgres("FULL_DAG_ORCHESTRATION", gold_counts["total_trades"], 1)
     return {
@@ -357,6 +503,7 @@ def trigger_dag_run(_admin: Dict[str, Any] = Depends(require_admin)):
 @router.post("/run-step/{step_id}")
 def run_independent_step(
     step_id: str = ApiPath(..., description="ID of specific task node"),
+    req: Optional[StepRunRequest] = Body(default=None),
     _admin: Dict[str, Any] = Depends(require_admin),
 ):
     """Executes or audits a single pipeline step independently and records real output."""
@@ -364,24 +511,52 @@ def run_independent_step(
     if not task:
         raise HTTPException(status_code=404, detail=f"Step '{step_id}' not found in DAG task graph")
 
+    if step_id == "detect_new_data":
+        if COLD_PATH_STATE.get("running") or _has_active_run("COLD%") or _has_active_run("BRONZE%"):
+            raise HTTPException(status_code=409, detail="Another Bronze run is already in progress. Overlapping Bronze runs are blocked.")
+
+    with ACTIVE_STEPS_LOCK:
+        if step_id in ACTIVE_STEPS:
+            raise HTTPException(status_code=409, detail=f"Step '{step_id}' is already running.")
+        ACTIVE_STEPS.add(step_id)
+
     t0 = time.time()
     timestamp = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+    trade_date = req.trade_date.strip() if req and req.trade_date else None
     logs = [
         f"[{timestamp}] [INFO] Starting independent step: {task['name']}",
-        f"[{timestamp}] [INFO] Layer: {task['layer']} | Operator: {task['operator']}",
+        f"[{timestamp}] [INFO] Layer: {task['layer']} | Operator: {task['operator']}"
+        + (f" | Date Filter: {trade_date}" if trade_date else ""),
     ]
     status = "SUCCESS"
     records = 0
 
     try:
-        if step_id == "detect_new_data":
+        if _is_aws_cloud_mode() and step_id in ("run_silver_spark_etl", "run_gold_dbt_marts", "test_gold_invariants", "train_candidate_model"):
+            task_map = {
+                "run_silver_spark_etl": "silver_etl",
+                "run_gold_dbt_marts": "gold_dbt",
+                "test_gold_invariants": "gold_test",
+                "train_candidate_model": "ai_train",
+            }
+            cmd_args = ["--task", task_map[step_id]]
+            if trade_date:
+                cmd_args.extend(["--trade-date", trade_date])
+            ecs_info = _launch_aws_ecs_worker(cmd_args)
+            logs.append(f"[{timestamp}] [AWS ECS] Launched Fargate task {ecs_info['task_id']} for '{task_map[step_id]}'.")
+            logs.append(f"[{timestamp}] [AWS ECS] Logs streaming to CloudWatch group /ecs/crypto-lakehouse-de-worker.")
+            records = _get_live_gold_counts()["total_bars"]
+        elif step_id == "detect_new_data":
             gold_counts = _get_live_gold_counts()
             records = gold_counts["total_trades"]
             logs.append(f"[{timestamp}] [SENSOR] Audited active Gold trade count: {records:,} trades across {gold_counts['total_bars']:,} 1m bars.")
 
         elif step_id == "test_gold_invariants" and DBT_DIR.exists():
+            cmd = ["dbt", "test", "--profiles-dir", "."]
+            if trade_date:
+                cmd.extend(["--vars", json.dumps({"trade_date": trade_date})])
             res = subprocess.run(
-                ["dbt", "test", "--profiles-dir", "."],
+                cmd,
                 cwd=str(DBT_DIR),
                 capture_output=True,
                 text=True,
@@ -394,8 +569,11 @@ def run_independent_step(
             records = _get_live_gold_counts()["total_bars"]
 
         elif step_id == "run_gold_dbt_marts" and DBT_DIR.exists():
+            cmd = ["dbt", "run", "--profiles-dir", "."]
+            if trade_date:
+                cmd.extend(["--vars", json.dumps({"trade_date": trade_date})])
             res = subprocess.run(
-                ["dbt", "run", "--profiles-dir", "."],
+                cmd,
                 cwd=str(DBT_DIR),
                 capture_output=True,
                 text=True,
@@ -423,6 +601,9 @@ def run_independent_step(
     except Exception as e:
         status = "FAILED"
         logs.append(f"[{timestamp}] [ERROR] Execution failed: {e}")
+    finally:
+        with ACTIVE_STEPS_LOCK:
+            ACTIVE_STEPS.discard(step_id)
 
     duration_s = max(1, int(round(time.time() - t0)))
     STEP_RUNTIME[step_id] = {
@@ -442,3 +623,190 @@ def run_independent_step(
         "timestamp": timestamp,
         "logs": logs,
     }
+
+
+def _stream_cold_path_output(proc: subprocess.Popen):
+    try:
+        if proc.stdout:
+            for line in iter(proc.stdout.readline, ""):
+                if not line:
+                    break
+                COLD_PATH_STATE["logs"].append(line.rstrip())
+        rc = proc.wait()
+        COLD_PATH_STATE["exit_code"] = rc
+    except Exception as e:
+        COLD_PATH_STATE["logs"].append(f"[ERROR] Stream monitor failed: {e}")
+    finally:
+        COLD_PATH_STATE["running"] = False
+        COLD_PATH_STATE["ended_at"] = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+        COLD_PATH_STATE["process"] = None
+
+
+@router.get("/cold-path/status")
+def get_cold_path_status():
+    """Returns live status and tail logs of the Cold Path Ingestion runner (ECS or Local)."""
+    if _is_aws_cloud_mode() and COLD_PATH_STATE.get("ecs_task_arn"):
+        import boto3
+        region = os.getenv("AWS_REGION", "us-east-1")
+        cluster = os.getenv("ECS_CLUSTER", "crypto-lakehouse-cluster")
+        task_arn = COLD_PATH_STATE["ecs_task_arn"]
+        task_id = task_arn.split("/")[-1]
+        is_running = False
+        last_status = "UNKNOWN"
+        try:
+            ecs = boto3.client("ecs", region_name=region)
+            tasks = ecs.describe_tasks(cluster=cluster, tasks=[task_arn]).get("tasks", [])
+            if tasks:
+                last_status = tasks[0].get("lastStatus", "UNKNOWN")
+                is_running = last_status in ("PROVISIONING", "PENDING", "ACTIVATING", "RUNNING")
+        except Exception:
+            pass
+        cw_logs = _fetch_cloudwatch_logs(task_id)
+        COLD_PATH_STATE["running"] = is_running
+        return {
+            "running": is_running,
+            "mode": "aws_ecs_fargate",
+            "pid": task_id[:12],
+            "ecs_status": last_status,
+            "symbols": COLD_PATH_STATE.get("symbols", []),
+            "start_month": COLD_PATH_STATE.get("start_month"),
+            "end_month": COLD_PATH_STATE.get("end_month"),
+            "started_at": COLD_PATH_STATE.get("started_at"),
+            "ended_at": COLD_PATH_STATE.get("ended_at"),
+            "exit_code": COLD_PATH_STATE.get("exit_code"),
+            "logs": cw_logs or list(COLD_PATH_STATE.get("logs", [])),
+        }
+
+    proc = COLD_PATH_STATE.get("process")
+    is_running = bool(proc is not None and proc.poll() is None)
+    COLD_PATH_STATE["running"] = is_running
+    return {
+        "running": is_running,
+        "mode": "local",
+        "pid": COLD_PATH_STATE.get("pid"),
+        "symbols": COLD_PATH_STATE.get("symbols", []),
+        "start_month": COLD_PATH_STATE.get("start_month"),
+        "end_month": COLD_PATH_STATE.get("end_month"),
+        "started_at": COLD_PATH_STATE.get("started_at"),
+        "ended_at": COLD_PATH_STATE.get("ended_at"),
+        "exit_code": COLD_PATH_STATE.get("exit_code"),
+        "logs": list(COLD_PATH_STATE.get("logs", [])),
+    }
+
+
+@router.post("/cold-path/start")
+def start_cold_path(
+    req: ColdPathStartRequest,
+    _admin: Dict[str, Any] = Depends(require_admin),
+):
+    """Starts Cold Path historical ingestion on AWS ECS Fargate (or local subprocess)."""
+    if COLD_PATH_STATE.get("running"):
+        raise HTTPException(status_code=409, detail="Cold Path ingestion is already running. Stop it first.")
+    active_bronze = _has_active_run("COLD%") or _has_active_run("BRONZE%")
+    if active_bronze:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot start Cold Path: Bronze run '{active_bronze}' is already RUNNING (no two Bronze runs allowed together).",
+        )
+
+    symbols = [s.strip().upper() for s in req.symbols if s.strip()] or ["BTCUSDT"]
+
+    if _is_aws_cloud_mode():
+        ecs_info = _launch_aws_ecs_worker([
+            "--task", "cold_path",
+            "--symbols", *symbols,
+            "--start", req.start_month,
+            "--end", req.end_month,
+        ])
+        COLD_PATH_STATE["ecs_task_arn"] = ecs_info["task_arn"]
+        COLD_PATH_STATE["running"] = True
+        COLD_PATH_STATE["pid"] = ecs_info["task_id"][:12]
+        COLD_PATH_STATE["symbols"] = symbols
+        COLD_PATH_STATE["start_month"] = req.start_month
+        COLD_PATH_STATE["end_month"] = req.end_month
+        COLD_PATH_STATE["started_at"] = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+        COLD_PATH_STATE["logs"].clear()
+        COLD_PATH_STATE["logs"].append(f"[AWS ECS] Launched Fargate Cold Path task {ecs_info['task_id']}")
+        return {"status": "started", "mode": "aws_ecs_fargate", "pid": ecs_info["task_id"][:12], "symbols": symbols, "start_month": req.start_month, "end_month": req.end_month}
+
+    proc = COLD_PATH_STATE.get("process")
+    if proc is not None and proc.poll() is None:
+        raise HTTPException(status_code=409, detail="Cold Path ingestion is already running. Stop it first.")
+
+    script_path = PROJECT_ROOT / "data_engineering" / "ingestion" / "cold_path" / "run_cold_pipeline.py"
+    if not script_path.exists():
+        raise HTTPException(
+            status_code=503,
+            detail="Cold Path Spark runner (run_cold_pipeline.py) is not bundled locally.",
+        )
+
+    cmd = [
+        sys.executable,
+        str(script_path),
+        "--symbols",
+        *symbols,
+        "--start",
+        req.start_month,
+        "--end",
+        req.end_month,
+    ]
+    if req.keep_raw:
+        cmd.append("--keep-raw")
+
+    COLD_PATH_STATE["logs"].clear()
+    COLD_PATH_STATE["logs"].append(
+        f"[{datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S UTC')}] Launching: {' '.join(cmd)}"
+    )
+
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(PROJECT_ROOT),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    COLD_PATH_STATE["process"] = proc
+    COLD_PATH_STATE["running"] = True
+    COLD_PATH_STATE["pid"] = proc.pid
+    COLD_PATH_STATE["symbols"] = symbols
+    COLD_PATH_STATE["start_month"] = req.start_month
+    COLD_PATH_STATE["end_month"] = req.end_month
+    COLD_PATH_STATE["started_at"] = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+    COLD_PATH_STATE["ended_at"] = None
+    COLD_PATH_STATE["exit_code"] = None
+
+    threading.Thread(target=_stream_cold_path_output, args=(proc,), daemon=True).start()
+    return {"status": "started", "pid": proc.pid, "symbols": symbols, "start_month": req.start_month, "end_month": req.end_month}
+
+
+@router.post("/cold-path/stop")
+def stop_cold_path(_admin: Dict[str, Any] = Depends(require_admin)):
+    """Stops a running Cold Path ingestion task (AWS ECS or local subprocess)."""
+    if _is_aws_cloud_mode() and COLD_PATH_STATE.get("ecs_task_arn"):
+        import boto3
+        ecs = boto3.client("ecs", region_name=os.getenv("AWS_REGION", "us-east-1"))
+        ecs.stop_task(
+            cluster=os.getenv("ECS_CLUSTER", "crypto-lakehouse-cluster"),
+            task=COLD_PATH_STATE["ecs_task_arn"],
+            reason="Stopped by Admin from Web UI",
+        )
+        COLD_PATH_STATE["running"] = False
+        COLD_PATH_STATE["ended_at"] = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+        COLD_PATH_STATE["logs"].append("[STOPPED] AWS ECS Fargate task stopped by Admin.")
+        return {"status": "stopped", "message": "AWS ECS Cold Path task stopped."}
+
+    proc = COLD_PATH_STATE.get("process")
+    if proc is None or proc.poll() is not None:
+        COLD_PATH_STATE["running"] = False
+        return {"status": "stopped", "message": "No active Cold Path process was running."}
+
+    proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    COLD_PATH_STATE["running"] = False
+    COLD_PATH_STATE["ended_at"] = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+    COLD_PATH_STATE["logs"].append("[STOPPED] Cold Path process terminated by Admin.")
+    return {"status": "stopped", "message": "Cold Path process terminated."}

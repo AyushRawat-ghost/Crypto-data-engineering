@@ -28,6 +28,11 @@ output "ecr_repository_url" {
   value       = aws_ecr_repository.web_app.repository_url
 }
 
+output "de_worker_ecr_url" {
+  description = "Amazon ECR repository URL for the Crypto Lakehouse Data Engineering Worker."
+  value       = aws_ecr_repository.de_worker.repository_url
+}
+
 output "web_app_url" {
   description = "Public HTTP URL of the hosted Crypto Lakehouse Web Dashboard on AWS ECS + ALB."
   value       = "http://${aws_lb.web_app.dns_name}"

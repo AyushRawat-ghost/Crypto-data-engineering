@@ -28,6 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       ecr_repository_url: ${{ steps.tf_outputs.outputs.ecr_repository_url }}
+      de_worker_ecr_url: ${{ steps.tf_outputs.outputs.de_worker_ecr_url }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -63,14 +64,16 @@ jobs:
 
       - name: Terraform Apply Base Infrastructure & ECR
         working-directory: ${{ env.TF_WORKING_DIR }}
-        run: terraform apply -auto-approve -target=aws_ecr_repository.web_app -target=aws_ecr_lifecycle_policy.web_app_lifecycle -var="enable_ecs=false"
+        run: terraform apply -auto-approve -target=aws_ecr_repository.web_app -target=aws_ecr_lifecycle_policy.web_app_lifecycle -target=aws_ecr_repository.de_worker -target=aws_ecr_lifecycle_policy.de_worker_lifecycle -var="enable_ecs=false"
 
       - name: Export ECR Repository URL
         id: tf_outputs
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: |
           ECR_URL=$(terraform output -raw ecr_repository_url)
+          DE_URL=$(terraform output -raw de_worker_ecr_url)
           echo "ecr_repository_url=${ECR_URL}" >> "$GITHUB_OUTPUT"
+          echo "de_worker_ecr_url=${DE_URL}" >> "$GITHUB_OUTPUT"
 
   # ===========================================================================
   # 2. Build & Push Production Web App Image to Amazon ECR
@@ -107,6 +110,16 @@ jobs:
             ${{ needs.provision-base-infra.outputs.ecr_repository_url }}:latest
             ${{ needs.provision-base-infra.outputs.ecr_repository_url }}:${{ github.sha }}
 
+      - name: Build and Push Production DE Worker Image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: infra/aws/Dockerfile.de.prod
+          push: true
+          tags: |
+            ${{ needs.provision-base-infra.outputs.de_worker_ecr_url }}:latest
+            ${{ needs.provision-base-infra.outputs.de_worker_ecr_url }}:${{ github.sha }}
+
   # ===========================================================================
   # 3. Deploy Web App to AWS ECS Fargate & Publish Live URL
   # ===========================================================================
@@ -139,12 +152,16 @@ jobs:
         env:
           SECRET_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           SECRET_ADMIN_GOOGLE_EMAILS: ${{ secrets.ADMIN_GOOGLE_EMAILS }}
+          SECRET_RDS_PASSWORD: ${{ secrets.RDS_PASSWORD }}
         run: |
           if [ -n "${SECRET_GOOGLE_CLIENT_ID}" ]; then
             export TF_VAR_google_client_id="${SECRET_GOOGLE_CLIENT_ID}"
           fi
           if [ -n "${SECRET_ADMIN_GOOGLE_EMAILS}" ]; then
             export TF_VAR_admin_google_emails="${SECRET_ADMIN_GOOGLE_EMAILS}"
+          fi
+          if [ -n "${SECRET_RDS_PASSWORD}" ]; then
+            export TF_VAR_rds_password="${SECRET_RDS_PASSWORD}"
           fi
           if ! terraform state show 'aws_ecs_service.web_app[0]' >/dev/null 2>&1; then
             SVC_STATUS=$(aws ecs describe-services --cluster crypto-lakehouse-cluster --services crypto-lakehouse-web --query "services[0].status" --output text 2>/dev/null || true)
