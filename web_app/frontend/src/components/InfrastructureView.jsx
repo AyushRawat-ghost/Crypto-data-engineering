@@ -200,13 +200,51 @@ export default function InfrastructureView() {
                         <div className="text-[10px] text-zinc-500">Mem: {c.memory_usage}</div>
                       </td>
                       <td className="py-2 px-3.5 text-right space-x-1.5 whitespace-nowrap">
-                        {isRunning ? (
+                        {Array.isArray(c.allowed_actions) ? (
+                          c.allowed_actions.length === 0 ? (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-zinc-800/80 text-zinc-400 border border-zinc-700/60">
+                              Managed by AWS
+                            </span>
+                          ) : (
+                            <>
+                              {c.allowed_actions.includes('start') && (
+                                <button
+                                  onClick={() => handleContainerAction(c.name, 'start')}
+                                  disabled={!!currentAction}
+                                  className="px-3 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[11px] font-bold transition-all shadow-md shadow-emerald-600/20 inline-flex items-center gap-1"
+                                >
+                                  <Play className="w-3 h-3 fill-white" />
+                                  <span>Start</span>
+                                </button>
+                              )}
+                              {c.allowed_actions.includes('restart') && (
+                                <button
+                                  onClick={() => handleContainerAction(c.name, 'restart')}
+                                  disabled={!!currentAction}
+                                  className="px-2.5 py-1 bg-zinc-800 hover:bg-zinc-700 text-amber-300 rounded text-[11px] font-semibold transition-colors inline-flex items-center gap-1"
+                                >
+                                  <RotateCw className={`w-3 h-3 ${currentAction === 'restart' ? 'animate-spin' : ''}`} />
+                                  <span>Restart</span>
+                                </button>
+                              )}
+                              {c.allowed_actions.includes('stop') && (
+                                <button
+                                  onClick={() => handleContainerAction(c.name, 'stop')}
+                                  disabled={!!currentAction}
+                                  className="px-2.5 py-1 bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 border border-rose-800/40 rounded text-[11px] font-semibold transition-colors inline-flex items-center gap-1"
+                                >
+                                  <Square className="w-3 h-3 fill-rose-300" />
+                                  <span>Stop</span>
+                                </button>
+                              )}
+                            </>
+                          )
+                        ) : isRunning ? (
                           <>
                             <button
                               onClick={() => handleContainerAction(c.name, 'restart')}
                               disabled={!!currentAction}
                               className="px-2.5 py-1 bg-zinc-800 hover:bg-zinc-700 text-amber-300 rounded text-[11px] font-semibold transition-colors inline-flex items-center gap-1"
-                              title="Restart Container"
                             >
                               <RotateCw className={`w-3 h-3 ${currentAction === 'restart' ? 'animate-spin' : ''}`} />
                               <span>Restart</span>
@@ -215,7 +253,6 @@ export default function InfrastructureView() {
                               onClick={() => handleContainerAction(c.name, 'stop')}
                               disabled={!!currentAction}
                               className="px-2.5 py-1 bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 border border-rose-800/40 rounded text-[11px] font-semibold transition-colors inline-flex items-center gap-1"
-                              title="Stop Container"
                             >
                               <Square className="w-3 h-3 fill-rose-300" />
                               <span>Stop</span>
@@ -226,7 +263,6 @@ export default function InfrastructureView() {
                             onClick={() => handleContainerAction(c.name, 'start')}
                             disabled={!!currentAction}
                             className="px-3 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[11px] font-bold transition-all shadow-md shadow-emerald-600/20 inline-flex items-center gap-1"
-                            title="Start Container"
                           >
                             <Play className="w-3 h-3 fill-white" />
                             <span>Start</span>

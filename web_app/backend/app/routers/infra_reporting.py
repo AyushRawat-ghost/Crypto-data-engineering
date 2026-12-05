@@ -51,6 +51,16 @@ def _list_aws_services() -> Dict[str, Any]:
             s = web_svc[0]
             running = s.get("runningCount", 0)
             desired = s.get("desiredCount", 0)
+            td_arn = s.get("taskDefinition", "")
+            cpu_str, mem_str = "—", "—"
+            try:
+                td = ecs.describe_task_definition(taskDefinition=td_arn).get("taskDefinition", {})
+                if td.get("cpu"):
+                    cpu_str = f"{int(td['cpu']) / 1024:.2f} vCPU"
+                if td.get("memory"):
+                    mem_str = f"{td['memory']} MB"
+            except Exception:
+                pass
             services_out.append({
                 "name": "crypto-lakehouse-web",
                 "service": "AWS ECS Fargate (Web App)",
@@ -58,11 +68,12 @@ def _list_aws_services() -> Dict[str, Any]:
                 "status": "RUNNING" if running > 0 else "STOPPED",
                 "ports": [f"Tasks: {running}/{desired}", "Port 8000"],
                 "category": "Compute (ECS)",
-                "image": s.get("taskDefinition", "").split("/")[-1],
+                "image": td_arn.split("/")[-1],
                 "health": "HEALTHY" if running > 0 else "STOPPED",
-                "cpu_percent": "0.5 vCPU",
-                "memory_usage": "1024 MB",
+                "cpu_percent": cpu_str,
+                "memory_usage": mem_str,
                 "uptime": s.get("status", "ACTIVE"),
+                "allowed_actions": ["restart"],
             })
     except Exception as e:
         logger.debug(f"ECS web describe failed: {e}")
@@ -71,6 +82,16 @@ def _list_aws_services() -> Dict[str, Any]:
     try:
         worker_tasks = ecs.list_tasks(cluster=cluster, family="crypto-lakehouse-de-worker", desiredStatus="RUNNING").get("taskArns", [])
         is_worker_running = len(worker_tasks) > 0
+        w_cpu, w_mem = "0 vCPU", "0 MB"
+        if is_worker_running:
+            try:
+                td = ecs.describe_task_definition(taskDefinition="crypto-lakehouse-de-worker").get("taskDefinition", {})
+                if td.get("cpu"):
+                    w_cpu = f"{int(td['cpu']) / 1024:.1f} vCPU"
+                if td.get("memory"):
+                    w_mem = f"{td['memory']} MB"
+            except Exception:
+                pass
         services_out.append({
             "name": "crypto-lakehouse-de-worker",
             "service": "AWS ECS Fargate (Spark/dbt Worker)",
@@ -80,9 +101,10 @@ def _list_aws_services() -> Dict[str, Any]:
             "category": "Serverless ETL",
             "image": "crypto-lakehouse-de-worker:latest",
             "health": "HEALTHY" if is_worker_running else "IDLE",
-            "cpu_percent": "2.0 vCPU" if is_worker_running else "0 vCPU",
-            "memory_usage": "4096 MB" if is_worker_running else "0 MB",
+            "cpu_percent": w_cpu,
+            "memory_usage": w_mem,
             "uptime": "On-Demand Fargate",
+            "allowed_actions": ["stop"] if is_worker_running else ["start"],
         })
     except Exception as e:
         logger.debug(f"ECS worker list failed: {e}")
@@ -107,6 +129,7 @@ def _list_aws_services() -> Dict[str, Any]:
                 "cpu_percent": "db.t3.micro",
                 "memory_usage": f"{db.get('AllocatedStorage', 20)} GB",
                 "uptime": db_status,
+                "allowed_actions": [],
             })
     except Exception:
         services_out.append({
@@ -121,6 +144,7 @@ def _list_aws_services() -> Dict[str, Any]:
             "cpu_percent": "—",
             "memory_usage": "—",
             "uptime": "Disabled",
+            "allowed_actions": [],
         })
 
     # 4. Application Load Balancer
@@ -142,6 +166,7 @@ def _list_aws_services() -> Dict[str, Any]:
                 "cpu_percent": "Managed",
                 "memory_usage": "Managed",
                 "uptime": lb_state,
+                "allowed_actions": [],
             })
     except Exception as e:
         logger.debug(f"ALB describe failed: {e}")
@@ -164,6 +189,7 @@ def _list_aws_services() -> Dict[str, Any]:
             "cpu_percent": "Serverless",
             "memory_usage": f"{total_mb:.1f} MB",
             "uptime": f"s3://{bucket}",
+            "allowed_actions": [],
         })
     except Exception as e:
         logger.debug(f"S3 check failed: {e}")
