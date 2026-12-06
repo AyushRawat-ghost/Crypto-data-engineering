@@ -47,6 +47,8 @@ def main():
     parser.add_argument("--trade-date", type=str, default="")
     args = parser.parse_args()
 
+    dbt_target = "aws" if os.getenv("STORAGE_BACKEND", "").lower() in ("aws", "cloud", "s3") else "dev"
+
     if args.task == "cold_path":
         run_cmd([
             sys.executable,
@@ -58,13 +60,13 @@ def main():
     elif args.task == "silver_etl":
         run_cmd([sys.executable, "data_engineering/batch/bronze_to_silver.py"])
     elif args.task == "gold_dbt":
-        cmd = ["dbt", "run", "--profiles-dir", "."]
+        cmd = ["dbt", "run", "--profiles-dir", ".", "--target", dbt_target]
         if args.trade_date:
             cmd.extend(["--vars", json.dumps({"trade_date": args.trade_date})])
         run_cmd(cmd, cwd=DBT_DIR)
         sync_gold_to_s3()
     elif args.task == "gold_test":
-        cmd = ["dbt", "test", "--profiles-dir", "."]
+        cmd = ["dbt", "test", "--profiles-dir", ".", "--target", dbt_target]
         if args.trade_date:
             cmd.extend(["--vars", json.dumps({"trade_date": args.trade_date})])
         run_cmd(cmd, cwd=DBT_DIR)
@@ -72,8 +74,8 @@ def main():
         run_cmd([sys.executable, "ai_engine/training/train_models.py"])
     elif args.task == "full_pipeline":
         run_cmd([sys.executable, "data_engineering/batch/bronze_to_silver.py"])
-        run_cmd(["dbt", "run", "--profiles-dir", "."], cwd=DBT_DIR)
-        run_cmd(["dbt", "test", "--profiles-dir", "."], cwd=DBT_DIR)
+        run_cmd(["dbt", "run", "--profiles-dir", ".", "--target", dbt_target], cwd=DBT_DIR)
+        run_cmd(["dbt", "test", "--profiles-dir", ".", "--target", dbt_target], cwd=DBT_DIR)
         sync_gold_to_s3()
 
 

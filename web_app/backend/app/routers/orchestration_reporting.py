@@ -651,7 +651,14 @@ def run_independent_step(
         "last_run_at": timestamp,
         "records_processed": records,
     }
-    log_run_to_postgres(f"STEP_{step_id.upper()}", records, duration_s, status=status)
+    step_pipeline_map = {
+        "detect_new_data": "BRONZE_SENSOR",
+        "run_silver_spark_etl": "SILVER_BATCH",
+        "run_gold_dbt_marts": "GOLD_DBT",
+        "test_gold_invariants": "GOLD_DBT_TEST",
+        "train_candidate_model": "AI_TRAINING",
+    }
+    log_run_to_postgres(step_pipeline_map.get(step_id, f"STEP_{step_id.upper()}"), records, duration_s, status=status)
 
     return {
         "status": status.lower(),

@@ -25,6 +25,25 @@ crypto_lakehouse_dbt_gold:
         max_memory: '3GB'
 
     # -------------------------------------------------------------------------
+    # 1b. AWS Cloud Production (DuckDB + Native AWS S3 IAM Credential Chain)
+    # -------------------------------------------------------------------------
+    aws:
+      type: duckdb
+      path: dev.duckdb
+      threads: 2
+      extensions:
+        - httpfs
+        - parquet
+        - delta
+      secrets:
+        - type: s3
+          provider: credential_chain
+          region: "{{ env_var('AWS_REGION', 'us-east-1') }}"
+      settings:
+        http_timeout: 600000
+        max_memory: '3GB'
+
+    # -------------------------------------------------------------------------
     # 2. Production Cloud: Databricks Unity Catalog & SQL Warehouses
     # -------------------------------------------------------------------------
     databricks:

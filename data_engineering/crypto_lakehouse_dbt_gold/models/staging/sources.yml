@@ -7,11 +7,11 @@ sources:
       - name: crypto_trades
         description: "Tick-by-tick financial trades deduplicated by (symbol, trade_id)"
         meta:
-          external_location: "delta_scan('s3://crypto-lakehouse/silver/crypto_trades')"
+          external_location: "delta_scan('s3://{{ env_var('S3_BUCKET_NAME', 'crypto-lakehouse') }}/silver/crypto_trades')"
       - name: crypto_trades_dlq
         description: "Quarantined records failing invariant rules"
         meta:
-          external_location: "delta_scan('s3://crypto-lakehouse/quarantine/crypto_trades_dlq')"
+          external_location: "delta_scan('s3://{{ env_var('S3_BUCKET_NAME', 'crypto-lakehouse') }}/quarantine/crypto_trades_dlq')"
 
   - name: quarantine_lakehouse
     description: "Dead-Letter Queue (DLQ) Delta tables holding breached records"
@@ -19,4 +19,4 @@ sources:
       - name: crypto_trades_dlq
         description: "Quarantined records failing invariant rules"
         meta:
-          external_location: "delta_scan('s3://crypto-lakehouse/quarantine/crypto_trades_dlq')"
+          external_location: "delta_scan('s3://{{ env_var('S3_BUCKET_NAME', 'crypto-lakehouse') }}/quarantine/crypto_trades_dlq')"

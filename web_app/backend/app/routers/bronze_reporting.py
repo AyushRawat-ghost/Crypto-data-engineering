@@ -109,7 +109,9 @@ def get_bronze_summary():
                         COUNT(*) FILTER (WHERE status = 'SUCCESS') AS successful_runs,
                         COUNT(*) FILTER (WHERE status = 'FAILED') AS failed_runs,
                         COUNT(*) FILTER (WHERE status = 'RUNNING') AS running_runs
-                    FROM observability.bronze_pipeline_runs;
+                    FROM observability.bronze_pipeline_runs
+                    WHERE pipeline_type IN ('SPARK_BRONZE_STREAM', 'COLD_BATCH', 'HOT_STREAM')
+                       OR LEFT(pipeline_type, 6) = 'BRONZE';
                 """)
                 run_stats = cur.fetchone()
 
