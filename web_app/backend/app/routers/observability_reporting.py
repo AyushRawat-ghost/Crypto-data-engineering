@@ -321,3 +321,58 @@ def toggle_error_status(
     except Exception as e:
         logger.error(f"Failed to toggle error status: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/live-logs")
+def get_live_telemetry_logs(
+    source: str = Query("all", description="Filter: all, webapp, or worker"),
+    limit: int = Query(150, ge=10, le=400),
+):
+    """Returns live Web App backend logs, AWS CloudWatch de-worker logs, and Lambda Speed Layer pulse."""
+    from app.main import BACKEND_LOG_BUFFER
+    from app.services.lambda_speed_layer import speed_layer
+
+    logs: List[Dict[str, Any]] = []
+    worker_stream = None
+
+    if source in ("all", "webapp"):
+        logs.extend(list(BACKEND_LOG_BUFFER)[-limit:])
+
+    if source in ("all", "worker") and os.getenv("STORAGE_BACKEND", "").lower() in ("aws", "cloud", "s3"):
+        try:
+            import boto3
+            logs_client = boto3.client("logs", region_name=os.getenv("AWS_REGION", "us-east-1"))
+            log_group = os.getenv("DE_WORKER_LOG_GROUP", "/ecs/crypto-lakehouse-de-worker")
+            streams = logs_client.describe_log_streams(
+                logGroupName=log_group,
+                orderBy="LastEventTime",
+                descending=True,
+                limit=1,
+            ).get("logStreams", [])
+            if streams:
+                worker_stream = streams[0]["logStreamName"]
+                events = logs_client.get_log_events(
+                    logGroupName=log_group,
+                    logStreamName=worker_stream,
+                    limit=min(limit, 150),
+                    startFromHead=False,
+                ).get("events", [])
+                for ev in events:
+                    msg = ev.get("message", "").rstrip()
+                    lvl = "ERROR" if ("Error" in msg or "Exception" in msg or "Traceback" in msg) else "INFO"
+                    logs.append({
+                        "ts": ev.get("timestamp", 0),
+                        "level": lvl,
+                        "source": "de-worker",
+                        "logger": "aws.cloudwatch",
+                        "message": msg,
+                    })
+        except Exception as e:
+            logger.debug(f"CloudWatch log fetch skipped: {e}")
+
+    logs.sort(key=lambda x: x.get("ts", 0))
+    return {
+        "logs": logs[-limit:],
+        "worker_stream": worker_stream,
+        "speed_layer": speed_layer.get_telemetry(),
+    }

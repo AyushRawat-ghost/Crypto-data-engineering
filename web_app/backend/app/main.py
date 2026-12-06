@@ -1,6 +1,7 @@
 import os
 import asyncio
 import logging
+from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI
@@ -20,6 +21,29 @@ from app.routers.auth import router as auth_router
 from app.services.lambda_speed_layer import speed_layer
 
 logger = logging.getLogger("web_app.main")
+BACKEND_LOG_BUFFER: deque = deque(maxlen=400)
+
+
+class _RingBufferHandler(logging.Handler):
+    def emit(self, record: logging.LogRecord):
+        try:
+            msg = self.format(record)
+            BACKEND_LOG_BUFFER.append({
+                "ts": int(record.created * 1000),
+                "level": record.levelname,
+                "source": "webapp",
+                "logger": record.name,
+                "message": msg,
+            })
+        except Exception:
+            pass
+
+
+_ring_handler = _RingBufferHandler()
+_ring_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] [%(name)s] %(message)s", "%H:%M:%S"))
+logging.getLogger().addHandler(_ring_handler)
+logging.getLogger().setLevel(logging.INFO)
+
 GOLD_DB_LOCAL_PATH = Path(__file__).resolve().parent / "gold.duckdb"
 _LAST_GOLD_ETAG: str = ""
 

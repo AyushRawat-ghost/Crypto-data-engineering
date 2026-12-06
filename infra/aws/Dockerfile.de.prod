@@ -39,4 +39,6 @@ RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/wh
 COPY data_engineering/ /workspace/data_engineering/
 COPY ai_engine/ /workspace/ai_engine/
 
+RUN mkdir -p /workspace/data/raw/historical /workspace/data/logs
+
 ENTRYPOINT ["python", "/workspace/data_engineering/scripts/cloud_worker_entry.py"]

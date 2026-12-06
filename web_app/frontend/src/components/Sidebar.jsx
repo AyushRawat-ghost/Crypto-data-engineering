@@ -20,7 +20,8 @@ import {
   BarChart3,
   Bot,
   Lock,
-  ShieldAlert
+  ShieldAlert,
+  Terminal
 } from 'lucide-react';
 
 export const MEDALLION_LAYERS = [
@@ -160,6 +161,13 @@ export const ADMIN_TOOLS = [
     subtitle: 'Real-Time Stress Tester',
     color: '#ec4899',
     icon: Sliders
+  },
+  {
+    id: 'admin_terminal',
+    name: 'Live Telemetry Terminal',
+    subtitle: 'Backend & CloudWatch Logs',
+    color: '#10b981',
+    icon: Terminal
   }
 ];
 

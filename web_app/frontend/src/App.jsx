@@ -12,6 +12,7 @@ import AdminSqlRunner from './components/AdminSqlRunner';
 import AdminJupyterHub from './components/AdminJupyterHub';
 import AdminAiStudio from './components/AdminAiStudio';
 import AdminMlflowTracker from './components/AdminMlflowTracker';
+import AdminTerminal from './components/AdminTerminal';
 import BiVisualizer from './components/BiVisualizer';
 import MarketChatbot from './components/MarketChatbot';
 import ErrorModal from './components/ErrorModal';
@@ -352,6 +353,10 @@ export default function App() {
 
               {currentLayer === 'admin_ai_studio' && (
                 <AdminAiStudio />
+              )}
+
+              {currentLayer === 'admin_terminal' && (
+                <AdminTerminal />
               )}
             </>
           )}

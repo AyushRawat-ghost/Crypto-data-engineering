@@ -49,6 +49,7 @@ def run_cold_pipeline(
 
     completed = 0
     failed = 0
+    settings.raw_data_dir.mkdir(parents=True, exist_ok=True)
     checkpoint_file = settings.raw_data_dir.parent.parent / "cold_ingestion_checkpoint.json"
     completed_set = set()
     if checkpoint_file.exists():
