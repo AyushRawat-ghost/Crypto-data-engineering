@@ -72,9 +72,11 @@ def _get_s3_bronze_partition_count() -> int:
     try:
         import boto3
         s3 = boto3.client("s3", region_name=os.getenv("AWS_REGION", "us-east-1"))
-        resp = s3.list_objects_v2(Bucket=bucket, Prefix="bronze/crypto_trades/", Delimiter="/")
-        prefixes = resp.get("CommonPrefixes", [])
-        return len(prefixes)
+        total = 0
+        for prefix in ("bronze/crypto_trades/", "bronze/hot/"):
+            resp = s3.list_objects_v2(Bucket=bucket, Prefix=prefix, Delimiter="/")
+            total += len(resp.get("CommonPrefixes", []))
+        return total
     except Exception:
         return 0
 
@@ -140,6 +142,12 @@ def get_bronze_summary():
                     GROUP BY symbol;
                 """)
                 symbol_sync = cur.fetchall()
+
+        if part_stats and int(part_stats.get("total_partitions") or 0) == 0:
+            s3_parts = _get_s3_bronze_partition_count()
+            if s3_parts > 0:
+                part_stats = dict(part_stats)
+                part_stats["total_partitions"] = s3_parts
 
         return {
             "status": "healthy" if error_stats["unresolved_errors"] == 0 else "attention_needed",
