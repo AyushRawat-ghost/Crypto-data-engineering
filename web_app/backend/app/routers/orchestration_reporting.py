@@ -441,6 +441,87 @@ def update_dag_schedule(req: ScheduleUpdateRequest, _admin: Dict[str, Any] = Dep
     }
 
 
+@router.post("/hot-path-only")
+def switch_to_hot_path_only(_admin: Dict[str, Any] = Depends(require_admin)):
+    """Stops all running batch/cold-path workers, pauses scheduled batch DAG, and keeps only the real-time Hot Path running."""
+    stopped_ecs = []
+    DAG_STATE["is_paused"] = True
+
+    if _is_aws_cloud_mode():
+        try:
+            import boto3
+            region = os.getenv("AWS_REGION", "us-east-1")
+            cluster = os.getenv("ECS_CLUSTER", "crypto-lakehouse-cluster")
+            ecs = boto3.client("ecs", region_name=region)
+            running_arns = ecs.list_tasks(
+                cluster=cluster,
+                family="crypto-lakehouse-de-worker",
+                desiredStatus="RUNNING",
+            ).get("taskArns", [])
+            for arn in running_arns:
+                ecs.stop_task(
+                    cluster=cluster,
+                    task=arn,
+                    reason="Admin switched to Hot Path Only mode",
+                )
+                stopped_ecs.append(arn.split("/")[-1][:12])
+        except Exception as e:
+            logger.warning(f"Failed stopping ECS worker tasks: {e}")
+
+        try:
+            import boto3
+            events = boto3.client("events", region_name=os.getenv("AWS_REGION", "us-east-1"))
+            events.disable_rule(Name="crypto-lakehouse-hourly-pipeline")
+        except Exception as e:
+            logger.debug(f"EventBridge disable skipped: {e}")
+
+    proc = COLD_PATH_STATE.get("process")
+    if proc is not None and proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+    COLD_PATH_STATE["running"] = False
+    COLD_PATH_STATE["ecs_task_arn"] = None
+    COLD_PATH_STATE["ended_at"] = _format_ist()
+    COLD_PATH_STATE["logs"].append(f"[{_format_ist()}] Switched to Hot Path Only mode — all batch workers stopped.")
+
+    cleared_runs = 0
+    conn = _get_pg_conn()
+    if conn:
+        try:
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        UPDATE observability.bronze_pipeline_runs
+                        SET status = 'FAILED',
+                            finished_at = NOW(),
+                            duration_seconds = GREATEST(0, EXTRACT(EPOCH FROM (NOW() - started_at))::INTEGER),
+                            error_summary = 'Stopped by Admin: switched to Hot Path Only mode'
+                        WHERE status = 'RUNNING';
+                        """
+                    )
+                    cleared_runs = cur.rowcount
+            conn.close()
+        except Exception as e:
+            logger.debug(f"Failed clearing RUNNING rows: {e}")
+
+    return {
+        "status": "success",
+        "mode": "hot_path_only",
+        "stopped_ecs_tasks": stopped_ecs,
+        "cleared_running_jobs": cleared_runs,
+        "message": (
+            f"Hot Path Only active: stopped {len(stopped_ecs)} ECS batch task(s), "
+            f"paused batch schedule, cleared {cleared_runs} running job(s). "
+            "Real-time Lambda Speed Layer remains active."
+        ),
+    }
+
+
 def _is_aws_cloud_mode() -> bool:
     return os.getenv("STORAGE_BACKEND", "").lower() in ("aws", "cloud", "s3") and bool(os.getenv("DE_WORKER_TASK_DEF"))
 
