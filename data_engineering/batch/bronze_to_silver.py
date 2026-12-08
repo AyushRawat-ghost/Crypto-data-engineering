@@ -222,19 +222,25 @@ def run_bronze_to_silver(target_date: str | None = None, force: bool = False):
     total_quarantine_ingested = 0
 
     try:
+        if not DeltaTable.isDeltaTable(spark, bronze_path):
+            logger.info(f"Bronze Delta table not initialized yet at {bronze_path}. Skipping Silver ETL cleanly.")
+            if HAS_DB_LOGGER:
+                finish_pipeline_run(
+                    run_id=run_id,
+                    status="SUCCESS",
+                    records_ingested=0,
+                    bytes_processed=0,
+                )
+            return
+
         bronze_df = spark.read.format("delta").load(bronze_path)
 
         if target_date:
             partitions = [target_date]
         else:
             logger.info("Discovering Bronze partitions via S3 storage...")
-            import boto3
-            s3 = boto3.client(
-                "s3",
-                endpoint_url=settings.s3_endpoint,
-                aws_access_key_id=settings.aws_access_key_id,
-                aws_secret_access_key=settings.aws_secret_access_key,
-            )
+            from utils.storage_config import get_boto3_s3_client
+            s3 = get_boto3_s3_client()
             paginator = s3.get_paginator("list_objects_v2")
             pages = paginator.paginate(
                 Bucket=settings.s3_bucket,

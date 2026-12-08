@@ -41,6 +41,7 @@ export default function OrchestrationView({ authToken = '' }) {
   const [coldEndMonth, setColdEndMonth] = useState('2025-02');
   const [coldStatus, setColdStatus] = useState({ running: false, logs: [] });
   const [coldBusy, setColdBusy] = useState(false);
+  const [coldFeedback, setColdFeedback] = useState(null);
   const [stepDateFilter, setStepDateFilter] = useState('');
 
   const authHeaders = authToken
@@ -93,6 +94,7 @@ export default function OrchestrationView({ authToken = '' }) {
 
   const handleStartColdPath = async () => {
     setColdBusy(true);
+    setColdFeedback(null);
     setShowConsole(true);
     try {
       const res = await fetch('/api/orchestration/cold-path/start', {
@@ -106,15 +108,20 @@ export default function OrchestrationView({ authToken = '' }) {
       });
       const json = await res.json();
       if (res.ok) {
+        setColdFeedback({ type: 'success', text: `Started Cold Path (${json.mode || 'worker'}, ID: ${json.pid})` });
         await fetchColdStatus();
       } else {
+        const errMsg = res.status === 401
+          ? 'Session expired (401). Please Sign Out and sign back in with Google.'
+          : (json.detail || 'Could not start Cold Path ingestion');
+        setColdFeedback({ type: 'error', text: errMsg });
         setStepLogs({
           title: 'Cold Path Ingestion Error',
-          logs: [`[ERROR] ${json.detail || 'Could not start Cold Path ingestion'}`],
+          logs: [`[ERROR] ${errMsg}`],
         });
       }
     } catch (e) {
-      console.error('Failed to start cold path:', e);
+      setColdFeedback({ type: 'error', text: `Network error: ${e.message}` });
     } finally {
       setColdBusy(false);
     }
@@ -432,6 +439,16 @@ export default function OrchestrationView({ authToken = '' }) {
             />
           </div>
         </div>
+
+        {coldFeedback && (
+          <div className={`px-3 py-2 rounded-lg text-xs font-mono border ${
+            coldFeedback.type === 'error'
+              ? 'bg-rose-500/10 border-rose-500/40 text-rose-300'
+              : 'bg-emerald-500/10 border-emerald-500/40 text-emerald-300'
+          }`}>
+            {coldFeedback.text}
+          </div>
+        )}
 
         {coldStatus.logs?.length > 0 && (
           <div className="p-3 bg-zinc-950 border border-zinc-800 rounded-lg font-mono text-[11px] text-zinc-300 max-h-40 overflow-y-auto space-y-1">
