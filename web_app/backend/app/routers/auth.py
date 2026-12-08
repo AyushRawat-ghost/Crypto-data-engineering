@@ -23,7 +23,7 @@ USER_PASSWORD = os.getenv("USER_PASSWORD", "user123")
 # Comma-separated list of Google account emails granted Admin role
 ADMIN_GOOGLE_EMAILS = {
     e.strip().lower()
-    for e in os.getenv("ADMIN_GOOGLE_EMAILS", "ayush6342ily@gmail.com,reyha.singh@gmail.com").split(",")
+    for e in os.getenv("ADMIN_GOOGLE_EMAILS", "ayush6342ily@gmail.com,singh.reyha@gmail.com").split(",")
     if e.strip()
 }
 
