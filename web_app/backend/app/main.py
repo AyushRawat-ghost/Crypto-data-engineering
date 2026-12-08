@@ -75,6 +75,17 @@ def sync_gold_duckdb_from_s3(force: bool = False) -> bool:
         tmp_path.replace(GOLD_DB_LOCAL_PATH)
         _LAST_GOLD_ETAG = etag
         logger.info("Successfully synced gold.duckdb from S3.")
+
+        # Also sync trained AI manifest & MLflow registry DB if present in S3
+        reg_dir = Path(__file__).resolve().parent.parent.parent.parent / "ai_engine" / "registry"
+        reg_dir.mkdir(parents=True, exist_ok=True)
+        for fname in ("model_manifest.json", "mlflow.db"):
+            try:
+                tmp_m = reg_dir / f"{fname}.tmp"
+                s3.download_file(bucket, f"models/{fname}", str(tmp_m))
+                tmp_m.replace(reg_dir / fname)
+            except Exception:
+                pass
         return True
     except Exception as e:
         logger.warning(f"Could not sync gold.duckdb from s3://{bucket}/{key}: {e}")

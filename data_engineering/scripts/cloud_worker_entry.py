@@ -34,6 +34,46 @@ def sync_gold_to_s3():
     print("[WORKER] S3 Gold sync complete.", flush=True)
 
 
+def download_gold_from_s3():
+    bucket = os.getenv("S3_BUCKET_NAME", "")
+    region = os.getenv("AWS_REGION", "us-east-1")
+    db_file = DBT_DIR / "dev.duckdb"
+    if not bucket or db_file.exists():
+        return
+    import boto3
+    db_file.parent.mkdir(parents=True, exist_ok=True)
+    print(f"[WORKER] Downloading s3://{bucket}/gold/gold.duckdb -> {db_file} ...", flush=True)
+    boto3.client("s3", region_name=region).download_file(bucket, "gold/gold.duckdb", str(db_file))
+
+
+def sync_models_to_s3():
+    bucket = os.getenv("S3_BUCKET_NAME", "")
+    region = os.getenv("AWS_REGION", "us-east-1")
+    if not bucket:
+        return
+    import boto3
+    s3 = boto3.client("s3", region_name=region)
+    reg_dir = PROJECT_ROOT / "ai_engine" / "registry"
+    for fname in ("model_manifest.json", "mlflow.db"):
+        fpath = reg_dir / fname
+        if fpath.exists():
+            print(f"[WORKER] Uploading {fpath} -> s3://{bucket}/models/{fname} ...", flush=True)
+            s3.upload_file(str(fpath), bucket, f"models/{fname}")
+
+
+def run_ai_training():
+    download_gold_from_s3()
+    run_cmd([
+        sys.executable,
+        "-c",
+        "from ai_engine.training.train_lstm import train_lstm_pipeline; "
+        "from ai_engine.training.train_xgboost import train_xgboost_pipeline; "
+        "train_lstm_pipeline(symbol='SOLUSDT', epochs=10); "
+        "train_xgboost_pipeline(symbol='SOLUSDT')",
+    ])
+    sync_models_to_s3()
+
+
 def main():
     parser = argparse.ArgumentParser(description="Crypto Lakehouse Cloud ECS Worker")
     parser.add_argument(
@@ -71,7 +111,7 @@ def main():
             cmd.extend(["--vars", json.dumps({"trade_date": args.trade_date})])
         run_cmd(cmd, cwd=DBT_DIR)
     elif args.task == "ai_train":
-        run_cmd([sys.executable, "ai_engine/training/train_models.py"])
+        run_ai_training()
     elif args.task == "full_pipeline":
         run_cmd([sys.executable, "data_engineering/batch/bronze_to_silver.py"])
         run_cmd(["dbt", "run", "--profiles-dir", ".", "--target", dbt_target], cwd=DBT_DIR)

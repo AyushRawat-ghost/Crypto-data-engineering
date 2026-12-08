@@ -1,8 +1,8 @@
 """
 Lambda Architecture Speed Layer (Hot Path):
-Connects to Binance Spot WebSocket stream for BTCUSDT, ETHUSDT, and SOLUSDT,
-maintains real-time 1m & 5m forming OHLCV candles in memory, tracks exact
-network/processing lag (ms), and periodically flushes hot ticks to AWS S3.
+Connects to Binance Spot WebSocket (or Coinbase Exchange WebSocket fallback for US AWS),
+maintains real-time 1m & 5m forming OHLCV candles in memory, computes live
+microstructure AI signals, tracks exact lag (ms), and flushes hot ticks to S3.
 """
 
 import os
@@ -19,12 +19,19 @@ BINANCE_WS_URL = (
     "wss://stream.binance.com:9443/stream"
     "?streams=btcusdt@trade/ethusdt@trade/solusdt@trade"
 )
+COINBASE_WS_URL = "wss://ws-feed.exchange.coinbase.com"
+COINBASE_SYMBOL_MAP = {
+    "BTC-USD": "BTCUSDT",
+    "ETH-USD": "ETHUSDT",
+    "SOL-USD": "SOLUSDT",
+}
 
 
 class LambdaSpeedLayer:
     def __init__(self):
         self.running: bool = False
         self.connected: bool = False
+        self.feed_source: str = "offline"
         self.total_ticks: int = 0
         self.last_tick_received_ms: Optional[int] = None
         self.last_lag_ms: Optional[int] = None
@@ -62,7 +69,6 @@ class LambdaSpeedLayer:
                 "taker_sell_volume": qty if taker_side == "SELL" else 0.0,
                 "is_speed_layer": True,
             }
-            # Keep only last 120 buckets per symbol in memory
             if len(sym_store) > 120:
                 oldest = min(sym_store.keys())
                 del sym_store[oldest]
@@ -78,22 +84,18 @@ class LambdaSpeedLayer:
             else:
                 bar["taker_sell_volume"] += qty
 
-    def process_trade_event(self, payload: Dict[str, Any]):
-        data = payload.get("data", payload)
-        if data.get("e") != "trade":
-            return
-
-        symbol = str(data.get("s", "")).upper()
-        if not symbol:
-            return
-
-        price = float(data["p"])
-        qty = float(data["q"])
+    def _record_normalized_trade(
+        self,
+        trade_id: Any,
+        symbol: str,
+        price: float,
+        qty: float,
+        trade_time_ms: int,
+        is_buyer_maker: bool,
+        source: str,
+    ):
         quote_vol = price * qty
-        trade_time_ms = int(data["T"])
-        is_buyer_maker = bool(data.get("m", False))
         taker_side = "SELL" if is_buyer_maker else "BUY"
-
         now_ms = int(time.time() * 1000)
         lag_ms = max(0, now_ms - trade_time_ms)
 
@@ -117,7 +119,7 @@ class LambdaSpeedLayer:
         self._update_candle(self.candles_5m, symbol, bucket_5m, price, qty, quote_vol, taker_side)
 
         self.hot_buffer.append(json.dumps({
-            "trade_id": data.get("t"),
+            "trade_id": trade_id,
             "symbol": symbol,
             "price": price,
             "quantity": qty,
@@ -125,10 +127,53 @@ class LambdaSpeedLayer:
             "trade_time": datetime.fromtimestamp(trade_time_ms / 1000.0, tz=timezone.utc).isoformat(),
             "is_buyer_maker": is_buyer_maker,
             "taker_side": taker_side,
-            "source": "websocket_hot",
+            "source": source,
         }))
         if len(self.hot_buffer) > 5000:
             self.hot_buffer = self.hot_buffer[-5000:]
+
+    def process_binance_event(self, payload: Dict[str, Any]):
+        data = payload.get("data", payload)
+        if data.get("e") != "trade":
+            return
+        symbol = str(data.get("s", "")).upper()
+        if not symbol:
+            return
+        self._record_normalized_trade(
+            trade_id=data.get("t"),
+            symbol=symbol,
+            price=float(data["p"]),
+            qty=float(data["q"]),
+            trade_time_ms=int(data["T"]),
+            is_buyer_maker=bool(data.get("m", False)),
+            source="binance_ws_hot",
+        )
+
+    def process_coinbase_event(self, payload: Dict[str, Any]):
+        if payload.get("type") not in ("match", "last_match"):
+            return
+        product_id = payload.get("product_id", "")
+        symbol = COINBASE_SYMBOL_MAP.get(product_id)
+        if not symbol:
+            return
+        time_str = payload.get("time", "")
+        try:
+            dt = datetime.fromisoformat(time_str.replace("Z", "+00:00"))
+            trade_time_ms = int(dt.timestamp() * 1000)
+        except Exception:
+            trade_time_ms = int(time.time() * 1000)
+
+        # In Coinbase match events, 'side' is maker side ("buy" => buyer was maker)
+        is_buyer_maker = str(payload.get("side", "")).lower() == "buy"
+        self._record_normalized_trade(
+            trade_id=payload.get("trade_id"),
+            symbol=symbol,
+            price=float(payload["price"]),
+            qty=float(payload["size"]),
+            trade_time_ms=trade_time_ms,
+            is_buyer_maker=is_buyer_maker,
+            source="coinbase_ws_hot",
+        )
 
     def get_forming_candles(self, symbol: str, interval: str = "1m", limit: int = 30) -> List[Dict[str, Any]]:
         store = self.candles_1m if interval == "1m" else self.candles_5m
@@ -136,9 +181,35 @@ class LambdaSpeedLayer:
         keys = sorted(sym_store.keys())[-limit:]
         return [dict(sym_store[k]) for k in keys]
 
+    def get_live_ai_signals(self) -> Dict[str, Dict[str, Any]]:
+        signals: Dict[str, Dict[str, Any]] = {}
+        for sym, sym_store in self.candles_1m.items():
+            if not sym_store:
+                continue
+            latest_key = max(sym_store.keys())
+            bar = sym_store[latest_key]
+            vol = bar["volume"] or 0.0
+            buy_ratio = (bar["taker_buy_volume"] / vol) if vol > 0 else 0.5
+            vwap = (bar["quote_volume"] / vol) if vol > 0 else bar["close"]
+            vwap_spread_bps = ((bar["close"] - vwap) / vwap * 10000.0) if vwap > 0 else 0.0
+            hl_spread_bps = ((bar["high"] - bar["low"]) / bar["low"] * 10000.0) if bar["low"] > 0 else 0.0
+
+            direction = "BULLISH" if buy_ratio > 0.55 else ("BEARISH" if buy_ratio < 0.45 else "NEUTRAL")
+            signals[sym] = {
+                "symbol": sym,
+                "last_price": bar["close"],
+                "buy_ratio": round(buy_ratio, 4),
+                "vwap_spread_bps": round(vwap_spread_bps, 2),
+                "high_low_spread_bps": round(hl_spread_bps, 2),
+                "signal": direction,
+                "trade_count_1m": bar["trade_count"],
+            }
+        return signals
+
     def get_telemetry(self) -> Dict[str, Any]:
         return {
             "speed_active": self.connected,
+            "feed_source": self.feed_source,
             "total_ticks_ingested": self.total_ticks,
             "lag_ms": self.last_lag_ms,
             "s3_hot_flushes": self.s3_flushes,
@@ -146,6 +217,7 @@ class LambdaSpeedLayer:
                 sym: info["price"] for sym, info in self.latest_ticks.items()
             },
             "active_symbols": list(self.latest_ticks.keys()),
+            "live_signals": self.get_live_ai_signals(),
         }
 
     async def flush_hot_buffer_loop(self):
@@ -180,21 +252,46 @@ class LambdaSpeedLayer:
     async def run_forever(self):
         self.running = True
         asyncio.create_task(self.flush_hot_buffer_loop())
+        prefer_coinbase = os.getenv("STORAGE_BACKEND", "").lower() in ("aws", "cloud", "s3")
 
         while self.running:
-            try:
-                import websockets
-                async with websockets.connect(BINANCE_WS_URL, ping_interval=20, ping_timeout=10) as ws:
-                    self.connected = True
-                    logger.info("Connected to Binance Spot WebSocket (Lambda Speed Layer active).")
-                    async for msg in ws:
-                        if not self.running:
-                            break
-                        self.process_trade_event(json.loads(msg))
-            except Exception as e:
-                self.connected = False
-                logger.debug(f"Binance WS disconnected ({e}); retrying in 5s...")
-                await asyncio.sleep(5)
+            import websockets
+            if not prefer_coinbase:
+                try:
+                    async with websockets.connect(BINANCE_WS_URL, ping_interval=20, ping_timeout=10) as ws:
+                        self.connected = True
+                        self.feed_source = "binance_ws"
+                        logger.info("Connected to Binance Spot WebSocket (Lambda Speed Layer active).")
+                        async for msg in ws:
+                            if not self.running:
+                                break
+                            self.process_binance_event(json.loads(msg))
+                except Exception as e:
+                    self.connected = False
+                    logger.info(f"Binance WS unavailable ({e}); switching to Coinbase Exchange WS...")
+                    prefer_coinbase = True
+
+            if prefer_coinbase and self.running:
+                try:
+                    async with websockets.connect(COINBASE_WS_URL, ping_interval=20, ping_timeout=10) as ws:
+                        sub_msg = json.dumps({
+                            "type": "subscribe",
+                            "product_ids": list(COINBASE_SYMBOL_MAP.keys()),
+                            "channels": ["matches"],
+                        })
+                        await ws.send(sub_msg)
+                        self.connected = True
+                        self.feed_source = "coinbase_ws"
+                        logger.info("Connected to Coinbase Exchange WebSocket (Lambda Speed Layer active).")
+                        async for msg in ws:
+                            if not self.running:
+                                break
+                            self.process_coinbase_event(json.loads(msg))
+                except Exception as e:
+                    self.connected = False
+                    self.feed_source = "offline"
+                    logger.debug(f"Coinbase WS disconnected ({e}); retrying in 5s...")
+                    await asyncio.sleep(5)
 
 
 speed_layer = LambdaSpeedLayer()
