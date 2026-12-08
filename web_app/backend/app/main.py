@@ -58,6 +58,45 @@ logging.getLogger().setLevel(logging.INFO)
 
 GOLD_DB_LOCAL_PATH = Path(__file__).resolve().parent / "gold.duckdb"
 _LAST_GOLD_ETAG: str = ""
+_LAST_MANIFEST_ETAG: str = ""
+
+
+def sync_models_from_s3(s3=None, bucket: str = "", force: bool = False) -> bool:
+    """Syncs AI model_manifest.json, mlflow.db, and trained weights from S3 independently of Gold DuckDB."""
+    global _LAST_MANIFEST_ETAG
+    if os.getenv("STORAGE_BACKEND", "").lower() not in ("aws", "cloud", "s3"):
+        return False
+    bucket = bucket or os.getenv("S3_BUCKET_NAME", "")
+    region = os.getenv("AWS_REGION", "us-east-1")
+    if not bucket:
+        return False
+    try:
+        if s3 is None:
+            import boto3
+            s3 = boto3.client("s3", region_name=region)
+        head = s3.head_object(Bucket=bucket, Key="models/model_manifest.json")
+        etag = head.get("ETag", "")
+        reg_dir = Path(__file__).resolve().parent.parent.parent.parent / "ai_engine" / "registry"
+        manifest_local = reg_dir / "model_manifest.json"
+        if not force and manifest_local.exists() and etag and etag == _LAST_MANIFEST_ETAG:
+            return False
+
+        reg_dir.mkdir(parents=True, exist_ok=True)
+        resp = s3.list_objects_v2(Bucket=bucket, Prefix="models/")
+        for obj in resp.get("Contents", []):
+            s3_key = obj.get("Key", "")
+            fname = s3_key.split("/")[-1]
+            if not fname or "/" in s3_key[len("models/"):]:
+                continue
+            tmp_m = reg_dir / f"{fname}.tmp"
+            s3.download_file(bucket, s3_key, str(tmp_m))
+            tmp_m.replace(reg_dir / fname)
+        _LAST_MANIFEST_ETAG = etag
+        logger.info(f"Synced AI models & MLflow registry from s3://{bucket}/models/ (ETag={etag}).")
+        return True
+    except Exception as e:
+        logger.debug(f"Could not sync models from s3://{bucket}/models/: {e}")
+        return False
 
 
 def sync_gold_duckdb_from_s3(force: bool = False) -> bool:
@@ -79,6 +118,7 @@ def sync_gold_duckdb_from_s3(force: bool = False) -> bool:
         head = s3.head_object(Bucket=bucket, Key=key)
         etag = head.get("ETag", "")
         if not force and GOLD_DB_LOCAL_PATH.exists() and etag and etag == _LAST_GOLD_ETAG:
+            sync_models_from_s3(s3=s3, bucket=bucket, force=False)
             return False
 
         tmp_path = GOLD_DB_LOCAL_PATH.with_suffix(".duckdb.tmp")
@@ -88,16 +128,7 @@ def sync_gold_duckdb_from_s3(force: bool = False) -> bool:
         _LAST_GOLD_ETAG = etag
         logger.info("Successfully synced gold.duckdb from S3.")
 
-        # Also sync trained AI manifest & MLflow registry DB if present in S3
-        reg_dir = Path(__file__).resolve().parent.parent.parent.parent / "ai_engine" / "registry"
-        reg_dir.mkdir(parents=True, exist_ok=True)
-        for fname in ("model_manifest.json", "mlflow.db"):
-            try:
-                tmp_m = reg_dir / f"{fname}.tmp"
-                s3.download_file(bucket, f"models/{fname}", str(tmp_m))
-                tmp_m.replace(reg_dir / fname)
-            except Exception:
-                pass
+        sync_models_from_s3(s3=s3, bucket=bucket, force=True)
         return True
     except Exception as e:
         logger.warning(f"Could not sync gold.duckdb from s3://{bucket}/{key}: {e}")

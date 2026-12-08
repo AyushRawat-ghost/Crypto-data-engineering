@@ -34,11 +34,6 @@ def sync_gold_to_s3():
     print("[WORKER] S3 Gold sync complete.", flush=True)
 
 
-def _has_delta_commit(s3, bucket: str, prefix: str) -> bool:
-    resp = s3.list_objects_v2(Bucket=bucket, Prefix=prefix, MaxKeys=20)
-    return any(obj.get("Key", "").endswith(".json") for obj in resp.get("Contents", []))
-
-
 def has_silver_delta() -> bool:
     bucket = os.getenv("S3_BUCKET_NAME", "")
     region = os.getenv("AWS_REGION", "us-east-1")
@@ -47,10 +42,8 @@ def has_silver_delta() -> bool:
     try:
         import boto3
         s3 = boto3.client("s3", region_name=region)
-        return (
-            _has_delta_commit(s3, bucket, "silver/crypto_trades/_delta_log/")
-            and _has_delta_commit(s3, bucket, "quarantine/crypto_trades/_delta_log/")
-        )
+        resp = s3.list_objects_v2(Bucket=bucket, Prefix="silver/crypto_trades/_delta_log/", MaxKeys=1)
+        return resp.get("KeyCount", 0) > 0
     except Exception:
         return False
 
@@ -75,11 +68,13 @@ def sync_models_to_s3():
     import boto3
     s3 = boto3.client("s3", region_name=region)
     reg_dir = PROJECT_ROOT / "ai_engine" / "registry"
-    for fname in ("model_manifest.json", "mlflow.db"):
-        fpath = reg_dir / fname
-        if fpath.exists():
-            print(f"[WORKER] Uploading {fpath} -> s3://{bucket}/models/{fname} ...", flush=True)
-            s3.upload_file(str(fpath), bucket, f"models/{fname}")
+    if not reg_dir.exists():
+        return
+    allowed_ext = {".json", ".db", ".pt", ".pth", ".joblib", ".pkl"}
+    for fpath in reg_dir.iterdir():
+        if fpath.is_file() and fpath.suffix.lower() in allowed_ext:
+            print(f"[WORKER] Uploading {fpath} -> s3://{bucket}/models/{fpath.name} ...", flush=True)
+            s3.upload_file(str(fpath), bucket, f"models/{fpath.name}")
 
 
 def run_ai_training():
