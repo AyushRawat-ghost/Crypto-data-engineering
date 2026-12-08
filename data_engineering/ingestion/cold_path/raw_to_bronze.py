@@ -85,12 +85,12 @@ def run_cold_to_bronze(symbol: str, year_month: str):
     )
 
 
-    print(f"[DELTA] Appending partition to Bronze at: {bronze_s3_path}")
+    print(f"[DELTA] Streaming partition write to Bronze (no-shuffle) at: {bronze_s3_path}", flush=True)
     (
-        bronze_df.repartition("trade_date")
-        .write
+        bronze_df.write
         .format("delta")
         .mode("append")
+        .option("maxRecordsPerFile", 1000000)
         .partitionBy("trade_date")
         .save(bronze_s3_path)
     )
