@@ -210,7 +210,63 @@ def _fetch_airflow_dag_info() -> Optional[Dict[str, Any]]:
     return None
 
 
+def _reconcile_stale_runs() -> None:
+    """Marks orphaned RUNNING rows as FAILED when no worker/ECS task is actually active."""
+    conn = _get_pg_conn()
+    if not conn:
+        return
+    try:
+        has_running_ecs = False
+        if _is_aws_cloud_mode():
+            try:
+                import boto3
+                ecs = boto3.client("ecs", region_name=os.getenv("AWS_REGION", "us-east-1"))
+                cluster = os.getenv("ECS_CLUSTER", "crypto-lakehouse-cluster")
+                running_tasks = ecs.list_tasks(
+                    cluster=cluster,
+                    family="crypto-lakehouse-de-worker",
+                    desiredStatus="RUNNING",
+                ).get("taskArns", [])
+                has_running_ecs = len(running_tasks) > 0
+            except Exception as e:
+                logger.debug(f"ECS reconcile check skipped: {e}")
+                return
+
+        if _is_aws_cloud_mode() and not has_running_ecs:
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        UPDATE observability.bronze_pipeline_runs
+                        SET status = 'FAILED',
+                            finished_at = NOW(),
+                            duration_seconds = GREATEST(0, EXTRACT(EPOCH FROM (NOW() - started_at))::INTEGER),
+                            error_summary = COALESCE(error_summary, 'Auto-reconciled: ECS de-worker task exited or crashed')
+                        WHERE status = 'RUNNING'
+                          AND started_at < NOW() - INTERVAL '45 seconds';
+                        """
+                    )
+        elif not _is_aws_cloud_mode() and not COLD_PATH_STATE.get("running") and not ACTIVE_STEPS:
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        UPDATE observability.bronze_pipeline_runs
+                        SET status = 'FAILED',
+                            finished_at = NOW(),
+                            duration_seconds = GREATEST(0, EXTRACT(EPOCH FROM (NOW() - started_at))::INTEGER),
+                            error_summary = COALESCE(error_summary, 'Auto-reconciled: local worker no longer active')
+                        WHERE status = 'RUNNING'
+                          AND started_at < NOW() - INTERVAL '2 minutes';
+                        """
+                    )
+        conn.close()
+    except Exception as e:
+        logger.debug(f"Stale run reconciliation skipped: {e}")
+
+
 def _fetch_recent_runs_from_pg(gold_counts: Dict[str, int], champion: str) -> List[Dict[str, Any]]:
+    _reconcile_stale_runs()
     conn = _get_pg_conn()
     if not conn:
         return []
@@ -445,6 +501,7 @@ def _fetch_cloudwatch_logs(task_id: str, limit: int = 30) -> List[str]:
 
 def _has_active_run(pipeline_like: Optional[str] = None) -> Optional[str]:
     """Checks Postgres observability for any currently RUNNING pipeline so runs never overlap."""
+    _reconcile_stale_runs()
     conn = _get_pg_conn()
     if not conn:
         return None
@@ -708,15 +765,29 @@ def get_cold_path_status():
         task_id = task_arn.split("/")[-1]
         is_running = False
         last_status = "UNKNOWN"
+        exit_code = COLD_PATH_STATE.get("exit_code")
+        stopped_reason = None
         try:
             ecs = boto3.client("ecs", region_name=region)
             tasks = ecs.describe_tasks(cluster=cluster, tasks=[task_arn]).get("tasks", [])
             if tasks:
-                last_status = tasks[0].get("lastStatus", "UNKNOWN")
+                task_obj = tasks[0]
+                last_status = task_obj.get("lastStatus", "UNKNOWN")
                 is_running = last_status in ("PROVISIONING", "PENDING", "ACTIVATING", "RUNNING")
+                if not is_running:
+                    containers = task_obj.get("containers", [])
+                    if containers and containers[0].get("exitCode") is not None:
+                        exit_code = containers[0]["exitCode"]
+                    stopped_reason = task_obj.get("stoppedReason")
+                    COLD_PATH_STATE["exit_code"] = exit_code
+                    if not COLD_PATH_STATE.get("ended_at"):
+                        COLD_PATH_STATE["ended_at"] = _format_ist()
+                    _reconcile_stale_runs()
         except Exception:
             pass
         cw_logs = _fetch_cloudwatch_logs(task_id)
+        if stopped_reason and exit_code not in (None, 0):
+            cw_logs = list(cw_logs or []) + [f"[AWS ECS] Task stopped (exit_code={exit_code}): {stopped_reason}"]
         COLD_PATH_STATE["running"] = is_running
         return {
             "running": is_running,
@@ -728,7 +799,7 @@ def get_cold_path_status():
             "end_month": COLD_PATH_STATE.get("end_month"),
             "started_at": COLD_PATH_STATE.get("started_at"),
             "ended_at": COLD_PATH_STATE.get("ended_at"),
-            "exit_code": COLD_PATH_STATE.get("exit_code"),
+            "exit_code": exit_code,
             "logs": cw_logs or list(COLD_PATH_STATE.get("logs", [])),
         }
 
@@ -849,6 +920,7 @@ def stop_cold_path(_admin: Dict[str, Any] = Depends(require_admin)):
         COLD_PATH_STATE["running"] = False
         COLD_PATH_STATE["ended_at"] = _format_ist()
         COLD_PATH_STATE["logs"].append("[STOPPED] AWS ECS Fargate task stopped by Admin.")
+        _reconcile_stale_runs()
         return {"status": "stopped", "message": "AWS ECS Cold Path task stopped."}
 
     proc = COLD_PATH_STATE.get("process")

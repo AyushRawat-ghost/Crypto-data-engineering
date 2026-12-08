@@ -71,29 +71,29 @@ def run_cold_pipeline(
 
             print(f"\n--- [{completed}/{total_tasks}] {sym} {ym} ---")
             run_id = start_pipeline_run("COLD_BATCH", sym, ym)
-            
-            # Pre-flight disk space check (symbol-aware)
-            min_required_gb = 14.0 if sym == "BTCUSDT" else (7.0 if sym == "ETHUSDT" else 4.5)
-            free_gb = shutil.disk_usage(settings.raw_data_dir).free / (1024**3)
-            print(f"[DISK] Available storage: {free_gb:.2f} GB (Required: {min_required_gb} GB)")
-            if free_gb < min_required_gb:
-                err_msg = f"Insufficient disk space ({free_gb:.2f} GB < {min_required_gb} GB). Pausing cold ingestion."
-                print(f"[ERROR] {err_msg}")
-                log_pipeline_error(
-                    component="run_cold_pipeline",
-                    error_type="DISK_THRESHOLD_EXCEEDED",
-                    error_message=err_msg,
-                    symbol=sym,
-                    run_id=run_id,
-                    severity="ERROR",
-                    context_data={"free_gb": free_gb, "required_gb": min_required_gb}
-                )
-                finish_pipeline_run(run_id, "FAILED", error_summary=err_msg)
-                failed += 1
-                break
 
             csv_path = None
             try:
+                # Pre-flight disk space check (symbol-aware)
+                min_required_gb = 14.0 if sym == "BTCUSDT" else (7.0 if sym == "ETHUSDT" else 4.5)
+                free_gb = shutil.disk_usage(settings.raw_data_dir).free / (1024**3)
+                print(f"[DISK] Available storage: {free_gb:.2f} GB (Required: {min_required_gb} GB)")
+                if free_gb < min_required_gb:
+                    err_msg = f"Insufficient disk space ({free_gb:.2f} GB < {min_required_gb} GB). Pausing cold ingestion."
+                    print(f"[ERROR] {err_msg}")
+                    log_pipeline_error(
+                        component="run_cold_pipeline",
+                        error_type="DISK_THRESHOLD_EXCEEDED",
+                        error_message=err_msg,
+                        symbol=sym,
+                        run_id=run_id,
+                        severity="ERROR",
+                        context_data={"free_gb": free_gb, "required_gb": min_required_gb}
+                    )
+                    finish_pipeline_run(run_id, "FAILED", error_summary=err_msg)
+                    failed += 1
+                    break
+
                 # 1. Download & Unzip
                 csv_path = download_monthly_trades(sym, ym)
                 file_size = csv_path.stat().st_size
@@ -154,11 +154,13 @@ def run_cold_pipeline(
                         shutil.rmtree(tmp_p, ignore_errors=True)
 
     print("\n" + "=" * 65)
-    print(f"Cold Path Pipeline Finished!")
+    print("Cold Path Pipeline Finished!")
     print(f"Batches processed: {completed - failed}/{total_tasks} successful.")
     if failed:
         print(f"Skipped / Failed : {failed} batches.")
     print("=" * 65)
+    if failed > 0:
+        sys.exit(1)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="End-to-End Cold Path Ingestion Pipeline to Delta Lake")

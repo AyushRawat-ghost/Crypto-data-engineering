@@ -143,4 +143,28 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        print(f"[WORKER] FATAL ERROR: {exc}", flush=True)
+        try:
+            from data_engineering.monitoring.db_logger import get_pg_connection
+            conn = get_pg_connection()
+            if conn:
+                with conn:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            """
+                            UPDATE observability.bronze_pipeline_runs
+                            SET status = 'FAILED',
+                                finished_at = NOW(),
+                                duration_seconds = GREATEST(0, EXTRACT(EPOCH FROM (NOW() - started_at))::INTEGER),
+                                error_summary = %s
+                            WHERE status = 'RUNNING';
+                            """,
+                            (str(exc)[:500],),
+                        )
+                conn.close()
+        except Exception:
+            pass
+        sys.exit(1)
