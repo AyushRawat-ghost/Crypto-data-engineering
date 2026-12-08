@@ -3,6 +3,7 @@ import asyncio
 import logging
 from collections import deque
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -24,6 +25,17 @@ logger = logging.getLogger("web_app.main")
 BACKEND_LOG_BUFFER: deque = deque(maxlen=400)
 
 
+IST = timezone(timedelta(hours=5, minutes=30), "IST")
+
+
+class _ISTFormatter(logging.Formatter):
+    def formatTime(self, record: logging.LogRecord, datefmt: str | None = None) -> str:
+        dt = datetime.fromtimestamp(record.created, tz=IST)
+        if datefmt:
+            return dt.strftime(datefmt)
+        return dt.strftime("%Y-%m-%d %H:%M:%S IST")
+
+
 class _RingBufferHandler(logging.Handler):
     def emit(self, record: logging.LogRecord):
         try:
@@ -40,7 +52,7 @@ class _RingBufferHandler(logging.Handler):
 
 
 _ring_handler = _RingBufferHandler()
-_ring_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] [%(name)s] %(message)s", "%H:%M:%S"))
+_ring_handler.setFormatter(_ISTFormatter("%(asctime)s [%(levelname)s] [%(name)s] %(message)s", "%H:%M:%S IST"))
 logging.getLogger().addHandler(_ring_handler)
 logging.getLogger().setLevel(logging.INFO)
 

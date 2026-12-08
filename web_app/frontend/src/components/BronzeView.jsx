@@ -1,4 +1,5 @@
 import React from 'react';
+import { formatIST } from '../utils/time';
 import { 
   Database, 
   CheckCircle2, 
@@ -186,7 +187,7 @@ export default function BronzeView({
                           </span>
                         </td>
                         <td className="py-2 px-3.5 text-zinc-400 font-sans text-[10px]">
-                          {run.started_at ? new Date(run.started_at).toLocaleString() : '—'}
+                          {formatIST(run.started_at)}
                         </td>
                       </tr>
                     ))

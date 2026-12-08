@@ -2,7 +2,7 @@ import os
 import time
 import logging
 from typing import Optional, Dict, Any, List
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, HTTPException, Query, Body
 from pydantic import BaseModel
 import duckdb
@@ -279,7 +279,7 @@ def get_mlflow_summary():
                 "experiment_id": r["experiment_id"],
                 "experiment_name": exp_map.get(r["experiment_id"], f"Exp #{r['experiment_id']}"),
                 "status": r.get("status", "UNKNOWN"),
-                "start_time_iso": datetime.utcfromtimestamp(start_ms / 1000.0).isoformat() if start_ms else None,
+                "start_time_iso": datetime.fromtimestamp(start_ms / 1000.0, tz=timezone.utc).astimezone(timezone(timedelta(hours=5, minutes=30))).isoformat() if start_ms else None,
                 "duration_seconds": duration_s,
                 "params": params_by_run.get(uid, {}),
                 "metrics": metrics_by_run.get(uid, {}),

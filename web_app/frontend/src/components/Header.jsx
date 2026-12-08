@@ -22,17 +22,23 @@ export default function Header({
   let activeColor = "#f59e0b";
 
   if (isAdmin) {
-    const layer = ADMIN_LAYERS.find(l => l.id === currentLayer);
-    const tool = ADMIN_TOOLS.find(t => t.id === currentLayer);
-    if (layer) {
-      activeName = layer.name;
-      activeColor = layer.color;
-      const sub = layer.subcategories?.find(s => s.id === currentSub);
-      activeSubName = sub?.name || "";
-    } else if (tool) {
-      activeName = tool.name;
-      activeColor = tool.color;
-      activeSubName = "Developer Console";
+    if (currentLayer === 'overview') {
+      activeName = "Command Center";
+      activeColor = "#f59e0b";
+      activeSubName = "Unified Lakehouse Overview";
+    } else {
+      const layer = ADMIN_LAYERS.find(l => l.id === currentLayer);
+      const tool = ADMIN_TOOLS.find(t => t.id === currentLayer);
+      if (layer) {
+        activeName = layer.name;
+        activeColor = layer.color;
+        const sub = layer.subcategories?.find(s => s.id === currentSub);
+        activeSubName = sub?.name || "";
+      } else if (tool) {
+        activeName = tool.name;
+        activeColor = tool.color;
+        activeSubName = "Developer Console";
+      }
     }
   } else {
     const item = GENERAL_ITEMS.find(g => g.id === currentLayer);

@@ -8,10 +8,19 @@ import subprocess
 from collections import deque
 from pathlib import Path
 from typing import List, Dict, Any, Optional
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, HTTPException, Path as ApiPath, Body, Depends
 from pydantic import BaseModel
 from app.routers.auth import require_admin
+
+IST = timezone(timedelta(hours=5, minutes=30), "IST")
+
+
+def _format_ist(dt: Optional[datetime] = None) -> str:
+    target = dt or datetime.now(IST)
+    if target.tzinfo is None:
+        target = target.replace(tzinfo=timezone.utc)
+    return target.astimezone(IST).strftime("%d %b %Y, %I:%M:%S %p IST")
 
 logger = logging.getLogger("web_app.orchestration_reporting")
 router = APIRouter(prefix="/api/orchestration", tags=["Pipeline Orchestration"])
@@ -223,7 +232,7 @@ def _fetch_recent_runs_from_pg(gold_counts: Dict[str, int], champion: str) -> Li
                 "run_id": r["run_id"],
                 "state": r["status"],
                 "pipeline_type": r["pipeline_type"],
-                "execution_date": r["started_at"].strftime("%Y-%m-%d %H:%M:%S UTC") if r["started_at"] else "N/A",
+                "execution_date": _format_ist(r["started_at"]) if r["started_at"] else "N/A",
                 "duration": f"{dur}s" if dur is not None else "running",
                 "trades_processed": f"{int(r['records_ingested'] or 0):,} records",
                 "gold_records": f"{gold_counts['total_bars']:,} bars",
@@ -460,7 +469,7 @@ def _has_active_run(pipeline_like: Optional[str] = None) -> Optional[str]:
 @router.post("/trigger")
 def trigger_dag_run(_admin: Dict[str, Any] = Depends(require_admin)):
     """Triggers an end-to-end Airflow DAG run when Airflow is reachable, or records an orchestrated trigger."""
-    now_str = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_str = datetime.now(IST).strftime("%Y%m%d_%H%M%S_IST")
     gold_counts = _get_live_gold_counts()
 
     active_run = _has_active_run()
@@ -532,7 +541,7 @@ def trigger_dag_run(_admin: Dict[str, Any] = Depends(require_admin)):
         "run": {
             "run_id": new_run_id,
             "state": "TRIGGERED",
-            "execution_date": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC"),
+            "execution_date": _format_ist(),
             "duration": "1s",
             "trades_processed": f"{gold_counts['total_trades']:,} trades",
         },
@@ -560,7 +569,7 @@ def run_independent_step(
         ACTIVE_STEPS.add(step_id)
 
     t0 = time.time()
-    timestamp = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+    timestamp = _format_ist()
     trade_date = req.trade_date.strip() if req and req.trade_date else None
     logs = [
         f"[{timestamp}] [INFO] Starting independent step: {task['name']}",
@@ -684,7 +693,7 @@ def _stream_cold_path_output(proc: subprocess.Popen):
         COLD_PATH_STATE["logs"].append(f"[ERROR] Stream monitor failed: {e}")
     finally:
         COLD_PATH_STATE["running"] = False
-        COLD_PATH_STATE["ended_at"] = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+        COLD_PATH_STATE["ended_at"] = _format_ist()
         COLD_PATH_STATE["process"] = None
 
 
@@ -770,7 +779,7 @@ def start_cold_path(
         COLD_PATH_STATE["symbols"] = symbols
         COLD_PATH_STATE["start_month"] = req.start_month
         COLD_PATH_STATE["end_month"] = req.end_month
-        COLD_PATH_STATE["started_at"] = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+        COLD_PATH_STATE["started_at"] = _format_ist()
         COLD_PATH_STATE["logs"].clear()
         COLD_PATH_STATE["logs"].append(f"[AWS ECS] Launched Fargate Cold Path task {ecs_info['task_id']}")
         return {"status": "started", "mode": "aws_ecs_fargate", "pid": ecs_info["task_id"][:12], "symbols": symbols, "start_month": req.start_month, "end_month": req.end_month}
@@ -801,7 +810,7 @@ def start_cold_path(
 
     COLD_PATH_STATE["logs"].clear()
     COLD_PATH_STATE["logs"].append(
-        f"[{datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S UTC')}] Launching: {' '.join(cmd)}"
+        f"[{_format_ist()}] Launching: {' '.join(cmd)}"
     )
 
     proc = subprocess.Popen(
@@ -818,7 +827,7 @@ def start_cold_path(
     COLD_PATH_STATE["symbols"] = symbols
     COLD_PATH_STATE["start_month"] = req.start_month
     COLD_PATH_STATE["end_month"] = req.end_month
-    COLD_PATH_STATE["started_at"] = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+    COLD_PATH_STATE["started_at"] = _format_ist()
     COLD_PATH_STATE["ended_at"] = None
     COLD_PATH_STATE["exit_code"] = None
 
@@ -838,7 +847,7 @@ def stop_cold_path(_admin: Dict[str, Any] = Depends(require_admin)):
             reason="Stopped by Admin from Web UI",
         )
         COLD_PATH_STATE["running"] = False
-        COLD_PATH_STATE["ended_at"] = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+        COLD_PATH_STATE["ended_at"] = _format_ist()
         COLD_PATH_STATE["logs"].append("[STOPPED] AWS ECS Fargate task stopped by Admin.")
         return {"status": "stopped", "message": "AWS ECS Cold Path task stopped."}
 
@@ -853,6 +862,6 @@ def stop_cold_path(_admin: Dict[str, Any] = Depends(require_admin)):
     except subprocess.TimeoutExpired:
         proc.kill()
     COLD_PATH_STATE["running"] = False
-    COLD_PATH_STATE["ended_at"] = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+    COLD_PATH_STATE["ended_at"] = _format_ist()
     COLD_PATH_STATE["logs"].append("[STOPPED] Cold Path process terminated by Admin.")
     return {"status": "stopped", "message": "Cold Path process terminated."}

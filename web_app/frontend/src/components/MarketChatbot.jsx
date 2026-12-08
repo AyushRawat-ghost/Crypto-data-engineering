@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { formatISTTimeOnly } from '../utils/time';
 import { 
   Bot, 
   Send, 
@@ -22,7 +23,7 @@ export default function MarketChatbot() {
     {
       role: 'assistant',
       content: "Hello! I am your **Crypto Lakehouse AI Market Assistant**.\n\nI have direct access to your real-time DuckDB Gold financial marts and PyTorch BiLSTM feature vectors.\n\nHow can I help you analyze the crypto markets today?",
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      time: formatISTTimeOnly(new Date())
     }
   ]);
   const [input, setInput] = useState("");
@@ -45,7 +46,7 @@ export default function MarketChatbot() {
     const userMsg = {
       role: 'user',
       content: text,
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      time: formatISTTimeOnly(new Date())
     };
 
     setMessages(prev => [...prev, userMsg]);
@@ -67,7 +68,7 @@ export default function MarketChatbot() {
         setMessages(prev => [...prev, {
           role: 'assistant',
           content: json.reply,
-          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          time: formatISTTimeOnly(new Date())
         }]);
       } else {
         throw new Error(json.detail || "Failed to receive AI response.");
@@ -76,7 +77,7 @@ export default function MarketChatbot() {
       setMessages(prev => [...prev, {
         role: 'assistant',
         content: `⚠️ Error fetching response: ${err.message}`,
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        time: formatISTTimeOnly(new Date())
       }]);
     } finally {
       setLoading(false);

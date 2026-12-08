@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
+import OverviewView from './components/OverviewView';
 import BronzeView from './components/BronzeView';
 import SilverView from './components/SilverView';
 import GoldView from './components/GoldView';
@@ -37,7 +38,7 @@ export default function App() {
       return 'general';
     }
   });
-  const [currentLayer, setCurrentLayer] = useState(() => (userRole === 'admin' ? 'bronze' : 'bi_visualizer'));
+  const [currentLayer, setCurrentLayer] = useState(() => (userRole === 'admin' ? 'overview' : 'bi_visualizer'));
   const [currentSub, setCurrentSub] = useState('telemetry');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -183,8 +184,8 @@ export default function App() {
     setAuthUser(user);
     if (user.role === 'admin') {
       setUserRole('admin');
-      setCurrentLayer('bronze');
-      setCurrentSub('telemetry');
+      setCurrentLayer('overview');
+      setCurrentSub('default');
     } else {
       setUserRole('general');
       setCurrentLayer('bi_visualizer');
@@ -225,8 +226,8 @@ export default function App() {
       setCurrentLayer('bi_visualizer');
     } else {
       setUserRole('admin');
-      setCurrentLayer('bronze');
-      setCurrentSub('telemetry');
+      setCurrentLayer('overview');
+      setCurrentSub('default');
     }
   };
 
@@ -271,6 +272,17 @@ export default function App() {
           {/* ADMIN SIDE VIEWS */}
           {userRole === 'admin' && (
             <>
+              {currentLayer === 'overview' && (
+                <OverviewView
+                  bronzeSummary={bronzeSummary}
+                  silverData={silverData}
+                  goldData={goldData}
+                  aiData={aiData}
+                  statsByLayer={statsByLayer}
+                  onNavigate={handleSelectNav}
+                />
+              )}
+
               {currentLayer === 'bronze' && (
                 <BronzeView
                   currentSub={currentSub}

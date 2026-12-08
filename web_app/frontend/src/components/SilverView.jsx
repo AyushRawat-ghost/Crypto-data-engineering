@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { formatIST } from '../utils/time';
 import { 
   Layers, 
   CheckCircle, 
@@ -182,7 +183,7 @@ export default function SilverView({
                           </span>
                         </td>
                         <td className="py-2 px-3.5 text-zinc-400 font-sans text-[10px]">
-                          {run.started_at ? new Date(run.started_at).toLocaleString() : '—'}
+                          {formatIST(run.started_at)}
                         </td>
                       </tr>
                     ))

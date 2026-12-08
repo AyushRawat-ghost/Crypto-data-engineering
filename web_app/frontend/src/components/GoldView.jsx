@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { formatIST } from '../utils/time';
 import { 
   Coins, 
   BarChart3, 
@@ -227,7 +228,7 @@ export default function GoldView({
                           {run.duration_seconds || 106}s
                         </td>
                         <td className="py-2 px-3.5 text-zinc-400 font-sans text-[10px]">
-                          {run.started_at ? new Date(run.started_at).toLocaleString() : '—'}
+                          {formatIST(run.started_at)}
                         </td>
                       </tr>
                     ))
@@ -295,7 +296,7 @@ export default function GoldView({
                     ohlcvRows.map((row, idx) => (
                       <tr key={idx} className="hover:bg-zinc-800/40">
                         <td className="py-1.5 px-3 text-zinc-400 text-[10px]">
-                          {row.bucket_time ? new Date(row.bucket_time).toLocaleString() : '—'}
+                          {formatIST(row.bucket_time)}
                         </td>
                         <td className="py-1.5 px-3 text-right">${row.open?.toFixed(4)}</td>
                         <td className="py-1.5 px-3 text-right text-emerald-400">${row.high?.toFixed(4)}</td>

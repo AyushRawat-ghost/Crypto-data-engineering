@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { formatIST } from '../utils/time';
 import { 
   GitBranch, 
   Layers, 
@@ -83,15 +84,25 @@ export default function AdminMlflowTracker() {
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-purple-400' : ''}`} />
             Refresh Runs
           </button>
-          <a
-            href="http://localhost:5000"
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-bold rounded-xl shadow-lg shadow-purple-500/20 transition-all"
-          >
-            <span>Open MLflow UI</span>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
+          {data?.mlflow_ui_url ? (
+            <a
+              href={data.mlflow_ui_url}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-bold rounded-xl shadow-lg shadow-purple-500/20 transition-all"
+            >
+              <span>Open MLflow UI</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          ) : (
+            <div
+              title="Runs are read directly from ai_engine/registry/mlflow.db synced from S3"
+              className="flex items-center gap-1.5 px-3 py-2 bg-purple-500/10 text-purple-300 text-xs font-mono font-semibold rounded-xl border border-purple-500/30"
+            >
+              <Database className="w-3.5 h-3.5 text-purple-400" />
+              <span>Embedded Registry (S3 Synced)</span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -217,7 +228,7 @@ export default function AdminMlflowTracker() {
                         <div className="text-xs text-zinc-500 font-mono mt-1 flex items-center gap-3 flex-wrap">
                           <span>Run ID: <span className="text-zinc-400">{run.run_id.slice(0, 12)}...</span></span>
                           {run.start_time_iso && (
-                            <span>Started: <span className="text-zinc-400">{run.start_time_iso.slice(0, 19).replace('T', ' ')}</span></span>
+                            <span>Started: <span className="text-zinc-400">{formatIST(run.start_time_iso)}</span></span>
                           )}
                           {run.duration_seconds > 0 && (
                             <span>Duration: <span className="text-amber-400">{run.duration_seconds}s</span></span>

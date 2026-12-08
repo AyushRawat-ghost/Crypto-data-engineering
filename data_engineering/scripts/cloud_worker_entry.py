@@ -34,6 +34,20 @@ def sync_gold_to_s3():
     print("[WORKER] S3 Gold sync complete.", flush=True)
 
 
+def has_silver_delta() -> bool:
+    bucket = os.getenv("S3_BUCKET_NAME", "")
+    region = os.getenv("AWS_REGION", "us-east-1")
+    if not bucket or os.getenv("STORAGE_BACKEND", "").lower() not in ("aws", "cloud", "s3"):
+        return True
+    try:
+        import boto3
+        s3 = boto3.client("s3", region_name=region)
+        resp = s3.list_objects_v2(Bucket=bucket, Prefix="silver/crypto_trades/_delta_log/", MaxKeys=1)
+        return resp.get("KeyCount", 0) > 0
+    except Exception:
+        return False
+
+
 def download_gold_from_s3():
     bucket = os.getenv("S3_BUCKET_NAME", "")
     region = os.getenv("AWS_REGION", "us-east-1")
@@ -100,12 +114,18 @@ def main():
     elif args.task == "silver_etl":
         run_cmd([sys.executable, "data_engineering/batch/bronze_to_silver.py"])
     elif args.task == "gold_dbt":
+        if not has_silver_delta():
+            print("[WORKER] Silver Delta table not initialized yet on S3. Skipping Gold dbt run.", flush=True)
+            return
         cmd = ["dbt", "run", "--profiles-dir", ".", "--target", dbt_target]
         if args.trade_date:
             cmd.extend(["--vars", json.dumps({"trade_date": args.trade_date})])
         run_cmd(cmd, cwd=DBT_DIR)
         sync_gold_to_s3()
     elif args.task == "gold_test":
+        if not has_silver_delta():
+            print("[WORKER] Silver Delta table not initialized yet on S3. Skipping Gold dbt test.", flush=True)
+            return
         cmd = ["dbt", "test", "--profiles-dir", ".", "--target", dbt_target]
         if args.trade_date:
             cmd.extend(["--vars", json.dumps({"trade_date": args.trade_date})])
@@ -114,6 +134,9 @@ def main():
         run_ai_training()
     elif args.task == "full_pipeline":
         run_cmd([sys.executable, "data_engineering/batch/bronze_to_silver.py"])
+        if not has_silver_delta():
+            print("[WORKER] Silver Delta table not initialized yet on S3. Skipping Gold dbt until Bronze/Silver has data.", flush=True)
+            return
         run_cmd(["dbt", "run", "--profiles-dir", ".", "--target", dbt_target], cwd=DBT_DIR)
         run_cmd(["dbt", "test", "--profiles-dir", ".", "--target", dbt_target], cwd=DBT_DIR)
         sync_gold_to_s3()

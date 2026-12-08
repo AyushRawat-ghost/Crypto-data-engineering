@@ -21,7 +21,8 @@ import {
   Bot,
   Lock,
   ShieldAlert,
-  Terminal
+  Terminal,
+  LayoutDashboard
 } from 'lucide-react';
 
 export const MEDALLION_LAYERS = [
@@ -450,6 +451,20 @@ export default function Sidebar({
             isCollapsed ? (
               /* Collapsed Admin Sidebar: Minimal icons grouped by dividers */
               <div className="space-y-2">
+                <div className="flex justify-center py-1">
+                  <button
+                    onClick={() => onSelect('overview', 'default')}
+                    title="Command Center"
+                    className={`w-12 h-12 rounded-xl flex items-center justify-center transition-all ${
+                      currentLayer === 'overview'
+                        ? 'bg-zinc-800 text-amber-400 shadow-lg border border-amber-500/60'
+                        : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/80'
+                    }`}
+                  >
+                    <LayoutDashboard className="w-5 h-5" />
+                  </button>
+                </div>
+                <div className="border-t border-zinc-800/80 my-2" />
                 <div className="space-y-1">
                   {MEDALLION_LAYERS.map(renderLayerCard)}
                 </div>
@@ -463,8 +478,26 @@ export default function Sidebar({
                 </div>
               </div>
             ) : (
-              /* Expanded Admin Sidebar: Medallion Architecture, Platform, and Dev Studio */
+              /* Expanded Admin Sidebar: Command Center, Medallion Architecture, Platform, and Dev Studio */
               <div className="space-y-3">
+                {/* 0. Command Center Overview */}
+                <button
+                  onClick={() => onSelect('overview', 'default')}
+                  className={`w-full flex items-center gap-2.5 p-2.5 rounded-xl border transition-all text-left ${
+                    currentLayer === 'overview'
+                      ? 'border-amber-500/50 bg-amber-500/10 text-white shadow-sm'
+                      : 'border-zinc-800/80 bg-zinc-900/40 hover:border-zinc-700 text-zinc-300'
+                  }`}
+                >
+                  <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-400 flex items-center justify-center shrink-0">
+                    <LayoutDashboard className="w-4 h-4" />
+                  </div>
+                  <div className="truncate">
+                    <div className="text-xs font-bold">Command Center</div>
+                    <div className="text-[10px] text-zinc-400 truncate">Unified Lakehouse Overview</div>
+                  </div>
+                </button>
+
                 {/* 1. Medallion Architecture */}
                 <div className="space-y-1.5">
                   <div 
@@ -522,7 +555,7 @@ export default function Sidebar({
                       <span>Admin Dev Studio</span>
                     </span>
                     <div className="flex items-center gap-1 text-zinc-500 group-hover:text-zinc-300">
-                      <span className="text-[9px] font-mono lowercase">4 tools</span>
+                      <span className="text-[9px] font-mono lowercase">{ADMIN_TOOLS.length} tools</span>
                       {sectionsOpen.devStudio ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
                     </div>
                   </div>
