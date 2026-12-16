@@ -32,8 +32,9 @@ RUN pip install --no-cache-dir \
     pydantic \
     pydantic-settings
 
-# Copy backend code and compiled frontend dist
+# Copy backend code, research notebooks, and compiled frontend dist
 COPY web_app/backend/ /workspace/web_app/backend/
+COPY ai_engine/notebooks/ /workspace/ai_engine/notebooks/
 COPY --from=frontend-builder /app/frontend/dist/ /workspace/web_app/frontend/dist/
 
 WORKDIR /workspace/web_app/backend

@@ -89,6 +89,18 @@ export default function AdminJupyterHub({ authToken }) {
     }
   };
 
+  const openScratchNotebook = () => {
+    setActiveNotebook('scratch_session.ipynb');
+    setCellOutputs({});
+    setCells([
+      {
+        index: 0,
+        cell_type: 'code',
+        source: "import os\nimport duckdb\ncon = duckdb.connect(os.environ.get('GOLD_DB_PATH', 'web_app/backend/app/gold.duckdb'), read_only=True)\nprint(con.execute('SHOW TABLES').fetchdf())",
+      },
+    ]);
+  };
+
   const addScratchCell = () => {
     setCells(prev => [
       ...prev,
@@ -135,8 +147,8 @@ export default function AdminJupyterHub({ authToken }) {
             </a>
           ) : (
             <button
-              onClick={() => notebooks[0] && openNotebook(notebooks[0].name)}
-              disabled={loadingList || notebooks.length === 0}
+              onClick={() => (notebooks[0] ? openNotebook(notebooks[0].name) : openScratchNotebook())}
+              disabled={loadingList}
               className="px-4 py-2 bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-bold text-xs font-mono rounded-lg transition-all shadow-lg shadow-purple-600/30 inline-flex items-center gap-2"
             >
               <Play className="w-3.5 h-3.5 fill-white" />
@@ -147,7 +159,7 @@ export default function AdminJupyterHub({ authToken }) {
       </div>
 
       {/* Notebook Catalog Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
         {loadingList ? (
           <div className="col-span-3 p-6 text-center text-xs text-zinc-400 font-mono">
             Loading notebooks from ai_engine/notebooks...
