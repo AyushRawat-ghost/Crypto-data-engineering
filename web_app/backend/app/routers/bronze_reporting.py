@@ -149,6 +149,16 @@ def get_bronze_summary():
                 part_stats = dict(part_stats)
                 part_stats["total_partitions"] = s3_parts
 
+        try:
+            from app.services.lambda_speed_layer import speed_layer
+            live_ticks = int(speed_layer.get_telemetry().get("total_ticks_ingested") or 0)
+            run_stats = dict(run_stats)
+            pg_total = int(run_stats.get("total_records_ingested") or 0)
+            if live_ticks > pg_total:
+                run_stats["total_records_ingested"] = live_ticks
+        except Exception:
+            pass
+
         return {
             "status": "healthy" if error_stats["unresolved_errors"] == 0 else "attention_needed",
             "runs": run_stats,

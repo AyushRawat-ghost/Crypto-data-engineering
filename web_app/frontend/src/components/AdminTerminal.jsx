@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Terminal, Play, Pause, Trash2, Radio, Search, Server } from 'lucide-react';
+import { Terminal, Play, Pause, Trash2, Radio, Search, Server, ArrowDown } from 'lucide-react';
 
 export default function AdminTerminal() {
   const [logs, setLogs] = useState([]);
@@ -8,7 +8,8 @@ export default function AdminTerminal() {
   const [source, setSource] = useState('all');
   const [search, setSearch] = useState('');
   const [live, setLive] = useState(true);
-  const endRef = useRef(null);
+  const [stickToBottom, setStickToBottom] = useState(true);
+  const containerRef = useRef(null);
 
   const fetchLogs = async () => {
     try {
@@ -32,10 +33,24 @@ export default function AdminTerminal() {
   }, [source, live]);
 
   useEffect(() => {
-    if (live && endRef.current) {
-      endRef.current.scrollIntoView({ behavior: 'smooth' });
+    if (live && stickToBottom && containerRef.current) {
+      containerRef.current.scrollTop = containerRef.current.scrollHeight;
     }
-  }, [logs, live]);
+  }, [logs, live, stickToBottom]);
+
+  const handleScroll = () => {
+    const el = containerRef.current;
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    setStickToBottom(atBottom);
+  };
+
+  const jumpToLatest = () => {
+    setStickToBottom(true);
+    if (containerRef.current) {
+      containerRef.current.scrollTop = containerRef.current.scrollHeight;
+    }
+  };
 
   const filteredLogs = search
     ? logs.filter(l => l.message?.toLowerCase().includes(search.toLowerCase()))
@@ -137,6 +152,17 @@ export default function AdminTerminal() {
               <span>{live ? 'Live (2s)' : 'Paused'}</span>
             </button>
 
+            {!stickToBottom && (
+              <button
+                onClick={jumpToLatest}
+                className="px-2.5 py-1 rounded text-xs font-mono font-bold bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-300 inline-flex items-center gap-1"
+                title="Resume following latest logs"
+              >
+                <ArrowDown className="w-3 h-3" />
+                <span>Jump to Latest</span>
+              </button>
+            )}
+
             <button
               onClick={() => setLogs([])}
               className="p-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-400 hover:text-zinc-200"
@@ -147,7 +173,11 @@ export default function AdminTerminal() {
           </div>
         </div>
 
-        <div className="p-4 font-mono text-[11px] leading-relaxed h-[460px] overflow-y-auto space-y-1">
+        <div
+          ref={containerRef}
+          onScroll={handleScroll}
+          className="p-4 font-mono text-[11px] leading-relaxed h-[460px] overflow-y-auto space-y-1"
+        >
           {filteredLogs.length === 0 ? (
             <div className="text-zinc-500 text-center py-12">
               Waiting for backend or CloudWatch log events...
@@ -173,7 +203,6 @@ export default function AdminTerminal() {
               );
             })
           )}
-          <div ref={endRef} />
         </div>
       </div>
     </div>

@@ -32,7 +32,7 @@ export default function OverviewView({
     let active = true;
     const fetchPulse = async () => {
       try {
-        const res = await fetch('/api/observability/live-logs?source=webapp&limit=1');
+        const res = await fetch('/api/observability/live-logs?source=webapp&limit=10');
         if (res.ok && active) {
           const json = await res.json();
           setSpeed(json.speed_layer || {});

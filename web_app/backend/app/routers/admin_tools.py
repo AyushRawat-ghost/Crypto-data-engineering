@@ -1,11 +1,16 @@
 import os
+import sys
+import json
 import time
+import subprocess
 import logging
+from pathlib import Path
 from typing import Optional, Dict, Any, List
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, HTTPException, Query, Body
+from fastapi import APIRouter, HTTPException, Query, Body, Depends
 from pydantic import BaseModel
 import duckdb
+from app.routers.auth import require_admin
 
 logger = logging.getLogger("web_app.admin_tools")
 router = APIRouter(prefix="/api/admin", tags=["Admin Tools & Query Runner"])
@@ -308,3 +313,112 @@ def get_mlflow_summary():
             "runs": [],
             "stats": {"total_experiments": 0, "total_runs": 0, "finished_runs": 0}
         }
+
+
+def _get_notebooks_dir() -> Path:
+    candidates = [
+        Path("/workspace/ai_engine/notebooks"),
+        Path(__file__).resolve().parent.parent.parent.parent / "ai_engine" / "notebooks",
+    ]
+    for c in candidates:
+        if c.exists():
+            return c
+    return candidates[-1]
+
+
+class RunCellRequest(BaseModel):
+    code: str
+
+
+@router.get("/jupyter/notebooks")
+def list_jupyter_notebooks():
+    """Lists available .ipynb research notebooks and optional external JupyterLab URL."""
+    nb_dir = _get_notebooks_dir()
+    notebooks = []
+    if nb_dir.exists():
+        for f in sorted(nb_dir.glob("*.ipynb")):
+            cell_count = 0
+            title = f.name
+            desc = ""
+            try:
+                data = json.loads(f.read_text(encoding="utf-8"))
+                cells = data.get("cells", [])
+                cell_count = len(cells)
+                for c in cells:
+                    if c.get("cell_type") == "markdown":
+                        src = "".join(c.get("source", []))
+                        lines = [ln.strip("# ").strip() for ln in src.splitlines() if ln.strip()]
+                        if lines:
+                            desc = lines[1] if len(lines) > 1 else lines[0]
+                        break
+            except Exception:
+                pass
+            notebooks.append({
+                "name": f.name,
+                "path": f"ai_engine/notebooks/{f.name}",
+                "cell_count": cell_count,
+                "size_bytes": f.stat().st_size,
+                "desc": desc or f"Interactive Python notebook ({f.name})",
+            })
+
+    return {
+        "status": "success",
+        "jupyter_url": os.getenv("JUPYTER_URL", "").strip() or None,
+        "notebooks": notebooks,
+    }
+
+
+@router.get("/jupyter/notebook")
+def get_jupyter_notebook(name: str = Query(..., description="Notebook filename")):
+    """Reads and returns cells of a specific .ipynb file."""
+    safe_name = Path(name).name
+    nb_path = _get_notebooks_dir() / safe_name
+    if not nb_path.exists() or nb_path.suffix != ".ipynb":
+        raise HTTPException(status_code=404, detail=f"Notebook '{safe_name}' not found")
+    try:
+        nb_json = json.loads(nb_path.read_text(encoding="utf-8"))
+        cells = []
+        for idx, c in enumerate(nb_json.get("cells", [])):
+            src = c.get("source", "")
+            if isinstance(src, list):
+                src = "".join(src)
+            cells.append({
+                "index": idx,
+                "cell_type": c.get("cell_type", "code"),
+                "source": src,
+            })
+        return {"status": "success", "name": safe_name, "cells": cells}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to parse notebook: {e}")
+
+
+@router.post("/jupyter/run-cell")
+def run_jupyter_cell(req: RunCellRequest, _admin: Dict[str, Any] = Depends(require_admin)):
+    """Executes a Python notebook cell in-process-isolated subprocess with GOLD_DB_PATH set."""
+    if not req.code.strip():
+        return {"status": "success", "stdout": "", "stderr": "", "returncode": 0, "duration_ms": 0}
+
+    project_root = Path(__file__).resolve().parent.parent.parent.parent
+    env = os.environ.copy()
+    env["GOLD_DB_PATH"] = get_duckdb_path()
+    t0 = time.time()
+    try:
+        res = subprocess.run(
+            [sys.executable, "-c", req.code],
+            cwd=str(project_root),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        return {
+            "status": "success" if res.returncode == 0 else "error",
+            "stdout": res.stdout or "",
+            "stderr": res.stderr or "",
+            "returncode": res.returncode,
+            "duration_ms": round((time.time() - t0) * 1000, 1),
+        }
+    except subprocess.TimeoutExpired:
+        raise HTTPException(status_code=408, detail="Cell execution timed out after 30 seconds.")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

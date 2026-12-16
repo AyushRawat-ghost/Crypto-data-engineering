@@ -32,6 +32,9 @@ from pyspark.sql.functions import (
     size,
     current_timestamp,
     xxhash64,
+    to_json,
+    struct,
+    unix_timestamp,
 )
 from config.base_settings import settings
 from config.spark_session import get_spark_session
@@ -173,6 +176,14 @@ def upsert_to_silver(spark: SparkSession, silver_df: DataFrame, silver_path: str
 def upsert_to_quarantine(spark: SparkSession, quarantine_df: DataFrame, quarantine_path: str):
     """Appends rejected/malformed records into the Quarantine Dead-Letter Queue."""
     if quarantine_df.limit(1).count() == 0:
+        if not DeltaTable.isDeltaTable(spark, quarantine_path):
+            logger.info(f"Initializing empty Quarantine Delta table at {quarantine_path}")
+            (
+                quarantine_df.limit(0).write.format("delta")
+                .mode("overwrite")
+                .partitionBy("trade_date")
+                .save(quarantine_path)
+            )
         return
 
     logger.warning(f"Routing bad record(s) to quarantine table {quarantine_path}")
@@ -215,6 +226,7 @@ def run_bronze_to_silver(target_date: str | None = None, force: bool = False):
     spark.conf.set("spark.sql.shuffle.partitions", "16")
 
     bronze_path = f"s3a://{settings.s3_bucket}/bronze/crypto_trades"
+    bronze_hot_path = f"s3a://{settings.s3_bucket}/bronze/hot"
     silver_path = f"s3a://{settings.s3_bucket}/silver/crypto_trades"
     quarantine_path = f"s3a://{settings.s3_bucket}/quarantine/crypto_trades_dlq"
 
@@ -222,8 +234,14 @@ def run_bronze_to_silver(target_date: str | None = None, force: bool = False):
     total_quarantine_ingested = 0
 
     try:
-        if not DeltaTable.isDeltaTable(spark, bronze_path):
-            logger.info(f"Bronze Delta table not initialized yet at {bronze_path}. Skipping Silver ETL cleanly.")
+        from utils.storage_config import get_boto3_s3_client
+        s3 = get_boto3_s3_client()
+        has_cold_delta = DeltaTable.isDeltaTable(spark, bronze_path)
+        hot_resp = s3.list_objects_v2(Bucket=settings.s3_bucket, Prefix="bronze/hot/", MaxKeys=5)
+        has_hot_jsonl = any(obj.get("Key", "").endswith(".jsonl") for obj in hot_resp.get("Contents", []))
+
+        if not has_cold_delta and not has_hot_jsonl:
+            logger.info(f"Neither Bronze Delta ({bronze_path}) nor Hot Path ({bronze_hot_path}) has data yet. Skipping Silver ETL cleanly.")
             if HAS_DB_LOGGER:
                 finish_pipeline_run(
                     run_id=run_id,
@@ -233,52 +251,73 @@ def run_bronze_to_silver(target_date: str | None = None, force: bool = False):
                 )
             return
 
-        bronze_df = spark.read.format("delta").load(bronze_path)
+        bronze_dfs = []
+        if has_cold_delta:
+            bronze_dfs.append(
+                spark.read.format("delta").load(bronze_path).select(
+                    col("key"),
+                    col("raw_payload"),
+                    col("source"),
+                    col("trade_date").cast(StringType()).alias("trade_date"),
+                )
+            )
+        if has_hot_jsonl:
+            hot_raw_df = spark.read.option("basePath", bronze_hot_path).json(f"{bronze_hot_path}/*/*.jsonl")
+            hot_bronze_df = hot_raw_df.select(
+                col("symbol").cast(StringType()).alias("key"),
+                to_json(
+                    struct(
+                        col("symbol").cast(StringType()).alias("s"),
+                        col("trade_id").cast(LongType()).alias("t"),
+                        col("price").cast(StringType()).alias("p"),
+                        col("quantity").cast(StringType()).alias("q"),
+                        (unix_timestamp(to_timestamp(col("trade_time"))) * 1000).cast(LongType()).alias("T"),
+                        col("is_buyer_maker").cast(BooleanType()).alias("m"),
+                    )
+                ).alias("raw_payload"),
+                coalesce(col("source").cast(StringType()), lit("coinbase_ws_hot")).alias("source"),
+                coalesce(col("trade_date").cast(StringType()), to_date(col("trade_time")).cast(StringType())).alias("trade_date"),
+            )
+            bronze_dfs.append(hot_bronze_df)
+
+        bronze_df = bronze_dfs[0] if len(bronze_dfs) == 1 else bronze_dfs[0].unionByName(bronze_dfs[1])
 
         if target_date:
             partitions = [target_date]
         else:
-            logger.info("Discovering Bronze partitions via S3 storage...")
-            from utils.storage_config import get_boto3_s3_client
-            s3 = get_boto3_s3_client()
+            logger.info("Discovering Bronze partitions (Cold + Hot) via S3 storage...")
             paginator = s3.get_paginator("list_objects_v2")
-            pages = paginator.paginate(
-                Bucket=settings.s3_bucket,
-                Prefix="bronze/crypto_trades/",
-                Delimiter="/"
-            )
-            discovered_dates = []
+            discovered_dates = set()
+            hot_dates = set()
 
-            for p in pages:
-                for cp in p.get("CommonPrefixes", []):
-                    prefix = cp["Prefix"]
-                    if "trade_date=" in prefix:
-                        d = prefix.split("trade_date=")[-1].rstrip("/")
-                        if d.startswith(("19", "20")):
-                            discovered_dates.append(d)
+            for pfx, is_hot in (("bronze/crypto_trades/", False), ("bronze/hot/", True)):
+                for p in paginator.paginate(Bucket=settings.s3_bucket, Prefix=pfx, Delimiter="/"):
+                    for cp in p.get("CommonPrefixes", []):
+                        prefix = cp["Prefix"]
+                        if "trade_date=" in prefix:
+                            d = prefix.split("trade_date=")[-1].rstrip("/")
+                            if d.startswith(("19", "20")):
+                                discovered_dates.add(d)
+                                if is_hot:
+                                    hot_dates.add(d)
 
             if force:
-                partitions = sorted(set(discovered_dates))
+                partitions = sorted(discovered_dates)
                 logger.info(f"Force mode enabled: processing all {len(partitions)} valid Bronze partition(s).")
             else:
-                silver_pages = paginator.paginate(
-                    Bucket=settings.s3_bucket,
-                    Prefix="silver/crypto_trades/",
-                    Delimiter="/"
-                )
                 existing_silver_dates = set()
-                for p in silver_pages:
+                for p in paginator.paginate(Bucket=settings.s3_bucket, Prefix="silver/crypto_trades/", Delimiter="/"):
                     for cp in p.get("CommonPrefixes", []):
                         prefix = cp["Prefix"]
                         if "trade_date=" in prefix:
                             existing_silver_dates.add(prefix.split("trade_date=")[-1].rstrip("/"))
 
-                unprocessed_dates = [d for d in discovered_dates if d not in existing_silver_dates]
+                unprocessed_dates = (discovered_dates - existing_silver_dates) | hot_dates
                 logger.info(
-                    f"Discovered {len(discovered_dates)} Bronze partitions ({len(existing_silver_dates)} already in Silver). "
-                    f"Unprocessed partitions to execute: {len(unprocessed_dates)}"
+                    f"Discovered {len(discovered_dates)} Bronze partitions ({len(existing_silver_dates)} in Silver, "
+                    f"{len(hot_dates)} live Hot Path). Partitions to execute: {len(unprocessed_dates)}"
                 )
-                partitions = sorted(set(unprocessed_dates))
+                partitions = sorted(unprocessed_dates)
 
         if not partitions:
             logger.info("All Bronze partitions are already up to date in Silver Lakehouse. Pipeline completed.")

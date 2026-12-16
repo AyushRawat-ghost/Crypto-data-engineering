@@ -360,7 +360,7 @@ export default function App() {
               )}
 
               {currentLayer === 'admin_jupyter' && (
-                <AdminJupyterHub />
+                <AdminJupyterHub authToken={authToken} />
               )}
 
               {currentLayer === 'admin_ai_studio' && (

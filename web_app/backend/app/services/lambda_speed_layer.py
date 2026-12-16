@@ -236,6 +236,7 @@ class LambdaSpeedLayer:
             self.hot_buffer.clear()
             now_utc = datetime.now(timezone.utc)
             key = f"bronze/hot/trade_date={now_utc.strftime('%Y-%m-%d')}/ticks_{int(time.time())}.jsonl"
+            body_bytes = "\n".join(lines).encode("utf-8")
             try:
                 import boto3
                 s3 = boto3.client("s3", region_name=os.getenv("AWS_REGION", "us-east-1"))
@@ -243,11 +244,50 @@ class LambdaSpeedLayer:
                     s3.put_object,
                     Bucket=bucket,
                     Key=key,
-                    Body="\n".join(lines).encode("utf-8"),
+                    Body=body_bytes,
                 )
                 self.s3_flushes += 1
+                await asyncio.to_thread(
+                    self._record_hot_flush_to_pg,
+                    now_utc.strftime("%Y-%m-%d"),
+                    len(lines),
+                    len(body_bytes),
+                )
             except Exception as e:
                 logger.debug(f"Hot path S3 flush failed: {e}")
+
+    def _record_hot_flush_to_pg(self, trade_date: str, records: int, byte_count: int) -> None:
+        """Upserts daily HOT_STREAM entry in observability.bronze_pipeline_runs so Bronze dashboard shows Hot Path rows."""
+        try:
+            import psycopg2
+            conn = psycopg2.connect(
+                host=os.getenv("POSTGRES_HOST", "postgres-airflow"),
+                port=int(os.getenv("POSTGRES_PORT", "5432")),
+                dbname=os.getenv("POSTGRES_DB", "airflow"),
+                user=os.getenv("POSTGRES_USER", "airflow"),
+                password=os.getenv("POSTGRES_PASSWORD", "airflow"),
+                connect_timeout=2,
+            )
+            run_id = f"hot_stream_{trade_date}"
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO observability.bronze_pipeline_runs (
+                            run_id, pipeline_type, symbol, target_partition, status,
+                            records_ingested, bytes_processed, started_at, finished_at, duration_seconds
+                        ) VALUES (%s, 'HOT_STREAM', 'ALL', %s, 'SUCCESS', %s, %s, NOW(), NOW(), 0)
+                        ON CONFLICT (run_id) DO UPDATE SET
+                            records_ingested = observability.bronze_pipeline_runs.records_ingested + EXCLUDED.records_ingested,
+                            bytes_processed = observability.bronze_pipeline_runs.bytes_processed + EXCLUDED.bytes_processed,
+                            finished_at = NOW(),
+                            status = 'SUCCESS';
+                        """,
+                        (run_id, trade_date, records, byte_count),
+                    )
+            conn.close()
+        except Exception as e:
+            logger.debug(f"Hot path Postgres telemetry skipped: {e}")
 
     async def run_forever(self):
         self.running = True
