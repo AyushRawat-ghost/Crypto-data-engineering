@@ -1,0 +1,109 @@
+name: Destroy AWS Crypto Lakehouse
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_destroy:
+        description: 'Type DESTROY to permanently delete all AWS resources and lakehouse data'
+        required: true
+        type: string
+        default: 'DESTROY'
+
+concurrency:
+  group: production-deployment
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: "us-east-1"
+  TF_WORKING_DIR: infra/aws/terraform
+
+jobs:
+  destroy-aws:
+    name: Destroy All AWS Resources & Data
+    runs-on: ubuntu-latest
+    if: ${{ github.event.inputs.confirm_destroy == 'DESTROY' }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.7.0"
+
+      - name: Stop Running ECS Worker Tasks & Clear Data Prefixes
+        run: |
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          BUCKET="crypto-lakehouse-prod-${ACCOUNT_ID}"
+
+          for arn in $(aws ecs list-tasks --cluster crypto-lakehouse-cluster --family crypto-lakehouse-de-worker --desired-status RUNNING --query 'taskArns[]' --output text 2>/dev/null || true); do
+            aws ecs stop-task --cluster crypto-lakehouse-cluster --task "$arn" --reason "Full teardown via GitHub Actions" || true
+          done
+
+          if aws s3api head-bucket --bucket "${BUCKET}" 2>/dev/null; then
+            for pfx in bronze/ silver/ quarantine/ gold/ models/; do
+              aws s3 rm "s3://${BUCKET}/${pfx}" --recursive || true
+            done
+          fi
+
+      - name: Terraform Init & Destroy Infrastructure
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        env:
+          SECRET_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          SECRET_ADMIN_GOOGLE_EMAILS: ${{ secrets.ADMIN_GOOGLE_EMAILS }}
+          SECRET_RDS_PASSWORD: ${{ secrets.RDS_PASSWORD }}
+        run: |
+          if [ -n "${SECRET_GOOGLE_CLIENT_ID}" ]; then
+            export TF_VAR_google_client_id="${SECRET_GOOGLE_CLIENT_ID}"
+          fi
+          if [ -n "${SECRET_ADMIN_GOOGLE_EMAILS}" ]; then
+            export TF_VAR_admin_google_emails="${SECRET_ADMIN_GOOGLE_EMAILS}"
+          fi
+          if [ -n "${SECRET_RDS_PASSWORD}" ]; then
+            export TF_VAR_rds_password="${SECRET_RDS_PASSWORD}"
+          fi
+
+          if terraform init; then
+            terraform destroy -auto-approve -var="enable_ecs=true" || true
+          else
+            echo "Terraform init skipped (remote state bucket may already be deleted)."
+          fi
+
+      - name: Purge Remaining S3 Versions & Delete Lakehouse Bucket
+        run: |
+          python3 - <<'EOF'
+          import boto3
+          from botocore.exceptions import ClientError
+
+          sts = boto3.client("sts", region_name="us-east-1")
+          account_id = sts.get_caller_identity()["Account"]
+          bucket_name = f"crypto-lakehouse-prod-{account_id}"
+          s3 = boto3.resource("s3", region_name="us-east-1")
+          bucket = s3.Bucket(bucket_name)
+
+          try:
+              s3.meta.client.head_bucket(Bucket=bucket_name)
+              bucket.object_versions.delete()
+              bucket.delete()
+              print(f"Deleted bucket {bucket_name} and all object versions.")
+          except ClientError as e:
+              print(f"Bucket {bucket_name} already absent or inaccessible: {e}")
+          EOF
+
+      - name: Verify Teardown Summary
+        run: |
+          {
+            echo "## AWS Crypto Lakehouse Teardown Complete"
+            echo ""
+            echo "- ECS Clusters: $(aws ecs list-clusters --query 'clusterArns' --output text)"
+            echo "- RDS Instances: $(aws rds describe-db-instances --query 'DBInstances[].DBInstanceIdentifier' --output text)"
+            echo "- Load Balancers: $(aws elbv2 describe-load-balancers --query 'LoadBalancers[].LoadBalancerName' --output text)"
+            echo "- ECR Repositories: $(aws ecr describe-repositories --query 'repositories[].repositoryName' --output text)"
+          } >> "$GITHUB_STEP_SUMMARY"
